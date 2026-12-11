@@ -422,7 +422,7 @@
                 const baseUrl = prov === "gemini"
                     ? (serverConfig.defaultGeminiUrl || "https://generativelanguage.googleapis.com/v1beta/openai")
                     : (prov === "ollama" ? serverConfig.defaultOllamaUrl : serverConfig.defaultOpenAiUrl);
-                const defModel = serverConfig.defaultModel || (prov === "gemini" ? "gemini-2.5-pro" : (prov === "ollama" ? serverConfig.fallbackModel : "gpt-4o"));
+                const defModel = serverConfig.defaultModel || (prov === "gemini" ? "gemini-3.8-flash" : (prov === "ollama" ? serverConfig.fallbackModel : "gpt-4o"));
                 ["primary", "planner", "worker"].forEach(role => {
                     roleConfigs[role].provider = prov;
                     roleConfigs[role].baseUrl = baseUrl;

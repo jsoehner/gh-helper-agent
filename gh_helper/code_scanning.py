@@ -128,6 +128,15 @@ CWE_PLAYBOOKS = {
         ],
         "strategy": "AUTOMATED_LLM_FIX",
     },
+    "CWE-829": {
+        "category": "Supply Chain / Untrusted Control Sphere (OWASP A08: Integrity Failures)",
+        "why": "Automated dependency updates without a cooldown window or immutable pinning risk pulling freshly compromised packages.",
+        "remediation": [
+            "Add a `cooldown: { default-days: 7 }` block to each ecosystem entry in `.github/dependabot.yml` (or call `add_dependabot_cooldown`).",
+            "Pin third-party GitHub Actions to immutable 40-character commit SHAs and verify integrity hashes/checksums.",
+        ],
+        "strategy": "AUTOMATED_LLM_FIX",
+    },
 }
 
 _KEYWORD_TO_CWE = [

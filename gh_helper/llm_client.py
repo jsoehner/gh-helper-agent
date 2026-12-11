@@ -137,16 +137,22 @@ def discover_models(provider, base_url, api_key=None):
         for m in data:
             if isinstance(m, dict) and m.get("id"):
                 model_id = str(m["id"])
-                if provider_norm == "gemini" and model_id.startswith("models/"):
-                    model_id = model_id[len("models/"):]
+                if provider_norm == "gemini":
+                    if model_id.startswith("models/"):
+                        model_id = model_id[len("models/"):]
+                    lower_id = model_id.lower()
+                    if any(skip in lower_id for skip in ("embedding", "imagen", "veo", "aqa", "tts", "audio", "robotics")):
+                        continue
                 result.append({"name": model_id, "status": "Available"})
         if result:
+            if provider_norm == "gemini":
+                result.sort(key=lambda x: (0 if "gemini-3" in x["name"] else (1 if "flash" in x["name"] else 2), x["name"]))
             return result
     except Exception:
         pass
     if provider_norm == "gemini":
         return [
-            {"name": "gemini-2.5-pro", "status": "Offline Fallback"},
+            {"name": "gemini-3.8-flash", "status": "Offline Fallback"},
             {"name": "gemini-2.5-flash", "status": "Offline Fallback"},
             {"name": "gemini-2.0-flash", "status": "Offline Fallback"},
         ]
@@ -174,7 +180,7 @@ class LLMClient:
             if self.provider == "ollama":
                 model = "qwen3:14B"
             elif self.provider == "gemini":
-                model = "gemini-2.5-pro"
+                model = "gemini-3.8-flash"
             else:
                 model = "gpt-4o"
         self.model = model

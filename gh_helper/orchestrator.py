@@ -138,7 +138,7 @@ class IssueOrchestrator:
             default_model = "qwen3:14B"
         elif prov_lower == "gemini":
             default_url = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
-            default_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro")
+            default_model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
         else:
             default_url = os.environ.get("SPRING_AI_OPENAI_BASE_URL", os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"))
             default_model = "gpt-4o"
