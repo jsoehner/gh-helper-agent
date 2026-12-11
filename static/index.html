@@ -249,8 +249,20 @@
                 </div>
                 <div class="card">
                     <div class="card-title"><span>Dependabot Alerts</span><span id="alerts-count" class="badge badge-alert">0</span></div>
-                    <div id="alerts-list" class="list-container" style="max-height:135px;">
+                    <div id="alerts-list" class="list-container" style="max-height:115px;">
                         <div class="empty-state">Select a repository to view security alerts.</div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-title"><span>Code Scanning Defects (SAST)</span><span id="sast-count" class="badge badge-alert">0</span></div>
+                    <div id="sast-list" class="list-container" style="max-height:115px;">
+                        <div class="empty-state">Select a repository to inspect code-scanning defects.</div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-title"><span>OSS Upgrades</span><span id="oss-count" class="badge badge-pr">0</span></div>
+                    <div id="oss-list" class="list-container" style="max-height:115px;">
+                        <div class="empty-state">Select a repository to analyze OSS upgrades.</div>
                     </div>
                 </div>
             </div>
@@ -318,6 +330,9 @@
                     <button id="btn-resolve" class="btn btn-success" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchResolve()">
                         Resolve Selected Issue / PR (Multi-Agent)
                     </button>
+                    <button id="btn-resolve-sast" class="btn btn-danger" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchResolveCodeScanning()">
+                        Remediate Selected Code Scanning Defect
+                    </button>
                     <button id="btn-batch" class="btn" style="width:100%;" disabled onclick="launchBatch()">
                         Batch Resolve Repo (Oldest First)
                     </button>
@@ -327,6 +342,12 @@
                     <div class="card-title"><span>Maintenance &amp; Fork Governance</span></div>
                     <button id="btn-scan-repo" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('scan-repo')">
                         Scan &amp; Fix Selected Repo
+                    </button>
+                    <button id="btn-audit-sast" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('check-code-scanning')">
+                        Explain Code Scanning Defects
+                    </button>
+                    <button id="btn-audit-oss" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('check-oss-upgrades')">
+                        Analyze OSS Upgrades
                     </button>
                     <button id="btn-sync-fork" class="btn btn-purple" style="width:100%; margin-bottom:0.45rem;" onclick="launchSyncForks(false)">
                         Sync Fork(s) from Upstream
@@ -357,6 +378,7 @@
     let allRepos = [];
     let selectedRepo = null;
     let selectedItem = null;
+    let selectedSastAlert = null;
     let activeRunId = null;
     let runsCache = [];
     let serverConfig = {
@@ -484,6 +506,7 @@
     async function selectRepo(repo) {
         selectedRepo = repo;
         selectedItem = null;
+        selectedSastAlert = null;
         document.getElementById("base-branch").value = repo.default_branch || "main";
         document.getElementById("fork-banner").style.display = repo.fork ? "block" : "none";
         updateActionButtons();
@@ -518,6 +541,87 @@
                 });
             }
         } catch (e) { console.error(e); }
+
+        try {
+            const sRes = await fetch(`/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/code-scanning`, { headers: authHeaders() });
+            const sast = sRes.ok ? await sRes.json() : { total: 0, alerts: [] };
+            document.getElementById("sast-count").textContent = sast.total || 0;
+            const sastList = document.getElementById("sast-list");
+            sastList.innerHTML = "";
+            if (!sast.alerts || sast.alerts.length === 0) {
+                sastList.innerHTML = `<div class="empty-state">No open code-scanning defects.</div>`;
+            } else {
+                sast.alerts.forEach(a => {
+                    const div = document.createElement("div");
+                    div.className = "list-item";
+                    const cweStr = a.cwes && a.cwes.length ? a.cwes.join(", ") : a.tool;
+                    div.innerHTML = `
+                        <div class="list-item-title">#${escapeHtml(a.number)} [${escapeHtml(a.severity)}] ${escapeHtml(a.rule_id)}</div>
+                        <div class="list-item-sub"><span>${escapeHtml(a.location)}</span><span>${escapeHtml(cweStr)}</span></div>`;
+                    div.onclick = () => {
+                        selectedSastAlert = a;
+                        document.querySelectorAll("#sast-list .list-item").forEach(el => el.classList.remove("selected"));
+                        div.classList.add("selected");
+                        updateActionButtons();
+                        showDetailInTerminal([
+                            `[CODE SCANNING DEFECT #${a.number}] ${a.rule_id} (${a.tool}) — Severity: ${a.severity.toUpperCase()}`,
+                            `Category : ${a.category}`,
+                            `CWEs     : ${(a.cwes || []).join(", ") || "N/A"}`,
+                            `Location : ${a.location}`,
+                            `Message  : ${a.message}`,
+                            `Why      : ${a.explanation}`,
+                            `Strategy : ${a.strategy}`,
+                            `URL      : ${a.html_url}`,
+                            "",
+                            "Remediation Steps:",
+                            ...(a.remediation_steps || []).map((s, i) => `  ${i + 1}. ${s}`),
+                        ]);
+                    };
+                    sastList.appendChild(div);
+                });
+            }
+        } catch (e) { console.error(e); }
+
+        try {
+            const oRes = await fetch(`/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/oss-upgrades`, { headers: authHeaders() });
+            const oss = oRes.ok ? await oRes.json() : { total: 0, upgrades: [], ecosystems: [] };
+            document.getElementById("oss-count").textContent = oss.total || 0;
+            const ossList = document.getElementById("oss-list");
+            ossList.innerHTML = "";
+            if (!oss.upgrades || oss.upgrades.length === 0) {
+                const ecoInfo = oss.ecosystems && oss.ecosystems.length ? `Ecosystems: ${escapeHtml(oss.ecosystems.join(", "))}` : "No pending OSS upgrades detected.";
+                ossList.innerHTML = `<div class="empty-state">${ecoInfo}</div>`;
+            } else {
+                oss.upgrades.forEach(u => {
+                    const div = document.createElement("div");
+                    div.className = "list-item";
+                    div.innerHTML = `
+                        <div class="list-item-title">${escapeHtml(u.package_name)} (${escapeHtml(u.from_version)} → ${escapeHtml(u.to_version)})</div>
+                        <div class="list-item-sub"><span>${escapeHtml(u.ecosystem)} · ${escapeHtml(u.change_type)}</span><span>Risk: ${escapeHtml(u.risk)}</span></div>`;
+                    div.onclick = () => {
+                        showDetailInTerminal([
+                            `[OSS UPGRADE ANALYSIS] ${u.package_name} (${u.ecosystem})`,
+                            `Version  : ${u.from_version} -> ${u.to_version} [${u.change_type}]`,
+                            `Risk     : ${u.risk} | Motivation: ${u.motivation}`,
+                            `Source   : ${u.reference}`,
+                            `Impact   : ${u.breaking_likelihood}`,
+                            ...(u.framework_notes && u.framework_notes.length ? ["", "Framework Migration Notes:", ...u.framework_notes.map(n => `  * ${n}`)] : []),
+                            "",
+                            "Upgrade & Verification Checklist:",
+                            ...(u.checklist || []).map((c, i) => `  ${i + 1}. ${c}`),
+                        ]);
+                    };
+                    ossList.appendChild(div);
+                });
+            }
+        } catch (e) { console.error(e); }
+    }
+
+    function showDetailInTerminal(lines) {
+        activeRunId = null;
+        renderRunTabs();
+        const box = document.getElementById("terminal-logs");
+        box.textContent = lines.join("\n");
     }
 
     function renderItemList(containerId, badgeId, items, isPr) {
@@ -548,9 +652,12 @@
         const hasRepo = !!selectedRepo;
         const isFork = !!(selectedRepo && selectedRepo.fork);
         document.getElementById("btn-resolve").disabled = !hasRepo || !selectedItem || isFork;
+        document.getElementById("btn-resolve-sast").disabled = !hasRepo || !selectedSastAlert || isFork;
         document.getElementById("btn-batch").disabled = !hasRepo || isFork;
         document.getElementById("btn-migrate").disabled = !hasRepo || isFork;
         document.getElementById("btn-scan-repo").disabled = !hasRepo;
+        document.getElementById("btn-audit-sast").disabled = !hasRepo;
+        document.getElementById("btn-audit-oss").disabled = !hasRepo;
     }
 
     function toggleUnified() {
@@ -666,6 +773,16 @@
             repository: selectedRepo.full_name,
             issueRef: String(selectedItem.number),
             isPr: String(!!selectedItem.isPr),
+            baseBranch: document.getElementById("base-branch").value.trim() || "main",
+        });
+    }
+
+    async function launchResolveCodeScanning() {
+        if (!selectedRepo || !selectedSastAlert) return;
+        await postAction("/api/resolve-code-scanning", {
+            ...llmPayload(),
+            repository: selectedRepo.full_name,
+            alertNumber: String(selectedSastAlert.number),
             baseBranch: document.getElementById("base-branch").value.trim() || "main",
         });
     }

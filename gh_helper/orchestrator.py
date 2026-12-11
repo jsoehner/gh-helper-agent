@@ -18,12 +18,16 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 
+from .code_scanning import assess_code_scanning_alerts, get_code_scanning_alert_detail
 from .llm_client import LLMClient
+from .oss_upgrades import assess_repo_oss_upgrades
 from .repo_tools import RepoTools
 from .security import ForkGuardrailError, redact_secrets, validate_branch_name, validate_repo_slug
 
 RESEARCHER_TOOLS = {
     "get_github_issue",
+    "get_code_scanning_alert",
+    "explain_oss_upgrade",
     "search_github_issues",
     "close_github_issue",
     "list_directory",
@@ -48,6 +52,8 @@ WORKER_TOOLS = {
 
 REVIEWER_TOOLS = {
     "get_github_issue",
+    "get_code_scanning_alert",
+    "explain_oss_upgrade",
     "get_git_diff",
     "get_pull_request_diff",
     "verify_build_and_tests",
@@ -428,6 +434,133 @@ class IssueOrchestrator:
 
         return results
 
+    def start_resolve_code_scanning_async(self, payload, github_token=None, dry_run=False):
+        """Launch autonomous Multi-Agent remediation for a Code Scanning defect."""
+        repository = payload.get("repository", "")
+        alert_num = str(payload.get("alertNumber", "")).strip()
+        validate_repo_slug(repository)
+        if not alert_num.isdigit():
+            raise ValueError("alertNumber (numeric) is required.")
+        run = self.run_store.create_run(f"SAST #{alert_num}", "CODE_SCANNING", repository)
+        self.executor.submit(self.resolve_code_scanning_alert, payload, github_token, dry_run, run["id"])
+        return run["id"]
+
+    def resolve_code_scanning_alert(self, payload, github_token=None, dry_run=False, run_id=None):
+        """
+        Multi-Agent Pipeline to understand and remediate a GitHub Code Scanning defect.
+        Enforces hard fork guardrail before cloning or editing.
+        """
+        repository = payload.get("repository", "")
+        alert_num = str(payload.get("alertNumber", "")).strip()
+        base_branch = validate_branch_name(payload.get("baseBranch") or "main")
+        owner, repo = validate_repo_slug(repository)
+
+        if not run_id:
+            run = self.run_store.create_run(f"SAST #{alert_num}", "CODE_SCANNING", repository)
+            run_id = run["id"]
+
+        llm_cfg = self._resolve_llm_defaults(payload)
+        secrets = [github_token, llm_cfg["api_key"], llm_cfg["planner_api_key"], llm_cfg["worker_api_key"]]
+
+        def log(msg):
+            self.run_store.append_log(run_id, msg, extra_secrets=secrets)
+
+        tools = RepoTools(
+            github_token=github_token,
+            owner=owner,
+            repo=repo,
+            git_user_name=llm_cfg["git_user_name"],
+            git_user_email=llm_cfg["git_user_email"],
+            logger=log,
+            dry_run=dry_run,
+        )
+
+        repo_path = None
+        try:
+            log(f"Starting Code Scanning defect remediation run: {run_id}")
+            log(f"Target: Code Scanning Alert #{alert_num} in {owner}/{repo}")
+
+            # HARD FORK GUARDRAIL
+            tools.ensure_not_fork(owner, repo, action="remediate code scanning alert in")
+
+            alert_info = get_code_scanning_alert_detail(owner, repo, int(alert_num), token=github_token)
+            if not alert_info:
+                raise RuntimeError(f"Code Scanning Alert #{alert_num} not found or inaccessible.")
+
+            log(f"Alert #{alert_num} [{alert_info['severity'].upper()}] {alert_info['rule_id']} at {alert_info['location']}")
+            log(f"Category: {alert_info['category']} | CWEs: {', '.join(alert_info['cwes']) or 'N/A'}")
+            log(f"Why: {alert_info['explanation']}")
+
+            repo_path = tools.setup_repository(owner, repo, base_branch=base_branch, run_id=run_id)
+            steps_text = "\n".join(f"- {s}" for s in alert_info["remediation_steps"])
+            task_prompt = (
+                f"Remediate GitHub Code Scanning Alert #{alert_num} in {owner}/{repo} (base branch '{base_branch}').\n"
+                f"Tool: {alert_info['tool']} | Rule: {alert_info['rule_id']} | Severity: {alert_info['severity']}\n"
+                f"CWEs: {', '.join(alert_info['cwes']) or 'N/A'} | Category: {alert_info['category']}\n"
+                f"Location: {alert_info['location']}\n"
+                f"Scanner Message: {alert_info['message']}\n"
+                f"Why this is dangerous: {alert_info['explanation']}\n"
+                f"Recommended Remediation Steps:\n{steps_text}\n"
+                f"Inspect the vulnerable code, apply a clean defense-in-depth fix, add a unit test covering the security defect, "
+                f"verify tests pass, and submit a Pull Request."
+            )
+
+            researcher = LLMClient(
+                llm_cfg["planner_provider"], llm_cfg["planner_base_url"],
+                llm_cfg["planner_model"], llm_cfg["planner_api_key"],
+            )
+            worker = LLMClient(
+                llm_cfg["worker_provider"], llm_cfg["worker_base_url"],
+                llm_cfg["worker_model"], llm_cfg["worker_api_key"],
+            )
+            reviewer = LLMClient(
+                llm_cfg["provider"], llm_cfg["base_url"],
+                llm_cfg["reviewer_model"], llm_cfg["api_key"],
+            )
+
+            log("Stage 1/3: Researcher analyzing vulnerable code and drafting remediation plan...")
+            plan = researcher.run_agent_loop(
+                RESEARCHER_SYSTEM_PROMPT,
+                task_prompt,
+                tools.get_tool_schemas(RESEARCHER_TOOLS),
+                lambda n, a: tools.execute_tool(n, a, RESEARCHER_TOOLS, base_branch=base_branch),
+                logger=log,
+            )
+
+            log("Stage 2/3: Worker applying security fix and running build/tests...")
+            worker_out = worker.run_agent_loop(
+                WORKER_SYSTEM_PROMPT,
+                f"Security Task:\n{task_prompt}\n\nRemediation Plan:\n{plan}",
+                tools.get_tool_schemas(WORKER_TOOLS),
+                lambda n, a: tools.execute_tool(n, a, WORKER_TOOLS, base_branch=base_branch),
+                logger=log,
+            )
+
+            log("Stage 3/3: Reviewer validating fix and submitting security PR...")
+            reviewer_out = reviewer.run_agent_loop(
+                REVIEWER_SYSTEM_PROMPT,
+                f"Security Task:\n{task_prompt}\n\nWorker Output:\n{worker_out}",
+                tools.get_tool_schemas(REVIEWER_TOOLS),
+                lambda n, a: tools.execute_tool(n, a, REVIEWER_TOOLS, base_branch=base_branch),
+                logger=log,
+            )
+
+            log(f"Code Scanning remediation completed:\n{reviewer_out}")
+            self.run_store.update_status(run_id, "SUCCESS", result=reviewer_out, extra_secrets=secrets)
+            return self.run_store.get_run(run_id)
+        except ForkGuardrailError as exc:
+            log(str(exc))
+            self.run_store.update_status(run_id, "FAILED", error=str(exc), extra_secrets=secrets)
+            return self.run_store.get_run(run_id)
+        except Exception as exc:
+            err = redact_secrets(str(exc), extra_secrets=secrets)
+            log(f"Code Scanning remediation failed: {err}")
+            self.run_store.update_status(run_id, "FAILED", error=err, extra_secrets=secrets)
+            return self.run_store.get_run(run_id)
+        finally:
+            if repo_path:
+                tools.cleanup_repository(repo_path)
+
     def start_migrate_branch_async(self, repository, github_token=None, dry_run=False, git_user_name=None, git_user_email=None):
         """Launch master -> main branch migration asynchronously and return run_id."""
         validate_repo_slug(repository)
@@ -496,6 +629,18 @@ class IssueOrchestrator:
                         agent.scan_and_fix_all()
                 elif task_type == "check-alerts":
                     agent.check_all_dependabot_alerts(target_repo=repo_name)
+                elif task_type == "check-code-scanning":
+                    if owner and repo_name:
+                        assess_code_scanning_alerts(owner, repo_name, token=github_token or agent.token, verbose=True)
+                    else:
+                        for r in agent.get_all_repositories(verbose=False):
+                            assess_code_scanning_alerts(agent.owner, r["name"], token=github_token or agent.token, verbose=True)
+                elif task_type == "check-oss-upgrades":
+                    if owner and repo_name:
+                        assess_repo_oss_upgrades(owner, repo_name, token=github_token or agent.token, verbose=True)
+                    else:
+                        for r in agent.get_all_repositories(verbose=False):
+                            assess_repo_oss_upgrades(agent.owner, r["name"], token=github_token or agent.token, verbose=True)
                 else:
                     raise ValueError(f"Unknown helper task: {task_type}")
 

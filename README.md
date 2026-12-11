@@ -17,6 +17,8 @@ An automated maintenance and remediation agent for GitHub repositories.
   - **Ollama, Google Gemini & OpenAI-Compatible Support**: Pure stdlib `http.client` with 45-minute timeout, model discovery (`/api/tags`, `/api/ps`, `/models`), and unified or per-role model selection (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, or `--llm-api-key`).
 - **Branch Migration (`--migrate-branch`)**: Renames `master` → `main`, updates GitHub default branch, and deletes remote `master` (blocked on forks).
 - **Hardened Web UI & REST API Dashboard (`--serve`)**: Dark glassmorphic UI with live run terminal, SQLite WAL persistence (`data/runs.db`, no Redis required), defense-in-depth HTTP security headers, XSS escaping, and legacy `/issue/create-pr` compatibility.
+- **Code Scanning Defect Understanding & Remediation (`--check-code-scanning`, `--resolve-code-scanning`)**: Fetches GitHub Code Scanning (Semgrep, CodeQL, Trivy, SpotBugs) alerts, maps CWE IDs to plain-English explanations and concrete remediation playbooks, and supports autonomous Multi-Agent remediation (blocked on forks).
+- **Universal OSS Upgrade Analysis (`--check-oss-upgrades`)**: Analyzes dependency upgrades across Python, Node/TS, Maven, Gradle, Go, Rust, Docker, and GitHub Actions—classifying semver jumps (`PATCH`/`MINOR`/`MAJOR`/`PRERELEASE`), breaking-change risk, framework migration notes (e.g., Spring Boot, Jackson 3, React, Next.js, Pydantic, Actions Node 24), and verification commands.
 - **Dependabot Alert Assessment & Remediation**: Audits open Dependabot security advisories across repositories, classifies them into 6 remediation strategies (`MERGE_DEPENDABOT_PR`, `PATCH_UPGRADE`, `MAJOR_UPGRADE`, `TRANSITIVE_LOCKFILE_UPDATE`, `WORKAROUND_OR_MITIGATION`, `DEV_DEPENDENCY_RISK_ACCEPTANCE`), and outputs ecosystem-tailored CLI commands (`--check-alerts`).
 - **Scan & Fix All Repositories**: Automatically iterates through all repositories to resolve open issues, Dependabot PRs, and security alerts (`--scan-and-fix-all`).
 - **Fork Synchronization**: Syncs forked repositories with merged updates from their original upstream repositories (`--sync-forks`).
@@ -128,6 +130,15 @@ python3 github_helper_agent.py --repo jsoehner/my-repo --resolve-batch --llm-pro
 
 # Migrate default branch from master to main (blocked on forked repos)
 python3 github_helper_agent.py --repo jsoehner/my-repo --migrate-branch
+
+# Explain open Code Scanning (SAST) security defects & CWE remediation playbooks
+python3 github_helper_agent.py --repo jsoehner/my-repo --check-code-scanning
+
+# Autonomously remediate Code Scanning Alert #7 via Multi-Agent Pipeline
+python3 github_helper_agent.py --repo jsoehner/my-repo --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-2.5-pro
+
+# Analyze OSS upgrades (semver risk, breaking-change notes, verification commands)
+python3 github_helper_agent.py --repo jsoehner/my-repo --check-oss-upgrades
 ```
 
 ## 🤖 Subagent & Context Management

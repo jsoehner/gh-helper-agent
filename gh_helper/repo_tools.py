@@ -21,6 +21,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
+from .code_scanning import get_code_scanning_alert_detail
+from .oss_upgrades import analyze_oss_upgrade
 from .security import (
     ForkGuardrailError,
     SecurityValidationError,
@@ -212,6 +214,38 @@ class RepoTools:
     # ------------------------------------------------------------------
     # LLM-Callable Tools
     # ------------------------------------------------------------------
+
+    def get_code_scanning_alert(self, alert_number):
+        """Fetch and explain a GitHub Code Scanning alert including CWE and remediation steps."""
+        if not self.owner or not self.repo:
+            return "Error: Repository context is not set."
+        info = get_code_scanning_alert_detail(self.owner, self.repo, int(alert_number), token=self.github_token)
+        if not info:
+            return f"Error: Code scanning alert #{alert_number} not found or inaccessible."
+        steps = "\n".join(f"  - {s}" for s in info["remediation_steps"])
+        return (
+            f"Code Scanning Alert #{info['number']} [{info['severity'].upper()}]\n"
+            f"Tool: {info['tool']} | Rule: {info['rule_id']} | CWEs: {', '.join(info['cwes']) or 'N/A'}\n"
+            f"Location: {info['location']}\n"
+            f"Category: {info['category']}\n"
+            f"Message: {info['message']}\n"
+            f"Why: {info['explanation']}\n"
+            f"Remediation Steps:\n{steps}\n"
+            f"URL: {info['html_url']}"
+        )
+
+    def explain_oss_upgrade(self, package_name, from_version="", to_version="", ecosystem="unknown"):
+        """Analyze an OSS dependency upgrade and return breaking-change risk and migration guidance."""
+        info = analyze_oss_upgrade(package_name, from_version, to_version, ecosystem=ecosystem)
+        notes = "\n".join(f"  - {n}" for n in info["framework_notes"]) or "  - None"
+        checks = "\n".join(f"  - {c}" for c in info["checklist"])
+        return (
+            f"OSS Upgrade: {info['package_name']} ({info['ecosystem']}) {info['from_version']} -> {info['to_version']}\n"
+            f"Change Type: {info['change_type']} | Risk: {info['risk']}\n"
+            f"Impact: {info['breaking_likelihood']}\n"
+            f"Framework Notes:\n{notes}\n"
+            f"Checklist:\n{checks}"
+        )
 
     def get_github_issue(self, issue_ref):
         """Fetch issue or PR details including fork status."""
@@ -766,6 +800,35 @@ class RepoTools:
             {
                 "type": "function",
                 "function": {
+                    "name": "get_code_scanning_alert",
+                    "description": "Fetch and explain a GitHub Code Scanning security alert (rule, CWE, file/line, remediation steps).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"alert_number": {"type": "string"}},
+                        "required": ["alert_number"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "explain_oss_upgrade",
+                    "description": "Analyze an OSS dependency upgrade (semver jump, breaking-change risk, framework migration notes, verification steps).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "package_name": {"type": "string"},
+                            "from_version": {"type": "string"},
+                            "to_version": {"type": "string"},
+                            "ecosystem": {"type": "string"},
+                        },
+                        "required": ["package_name", "to_version"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "detect_and_fix_gitleaks",
                     "description": "Run gitleaks detect and write findings fingerprints to .gitleaksignore.",
                     "parameters": {"type": "object", "properties": {}},
@@ -818,6 +881,15 @@ class RepoTools:
             return self.merge_pull_request(args.get("pr_ref", ""))
         if name == "add_dependabot_cooldown":
             return self.add_dependabot_cooldown()
+        if name == "get_code_scanning_alert":
+            return self.get_code_scanning_alert(args.get("alert_number", "0"))
+        if name == "explain_oss_upgrade":
+            return self.explain_oss_upgrade(
+                args.get("package_name", ""),
+                args.get("from_version", ""),
+                args.get("to_version", ""),
+                args.get("ecosystem", "unknown"),
+            )
         if name == "detect_and_fix_gitleaks":
             return self.detect_and_fix_gitleaks()
         return f"Error: Unknown tool '{name}'."

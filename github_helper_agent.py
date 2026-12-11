@@ -1181,6 +1181,10 @@ def main():
     parser.add_argument("--all", action="store_true", help="Run ALL maintenance tasks across all repositories (Dependabot alert assessment & review, PR auto-merges, issue closures, fork sync, stale checks)")
     parser.add_argument("--scan-and-fix-all", action="store_true", help="Scan and fix all issues, Dependabot alerts, and PRs across repositories")
     parser.add_argument("--check-alerts", "--dependabot-alerts", dest="check_alerts", action="store_true", help="Assess and review Dependabot alerts across repositories")
+    parser.add_argument("--check-code-scanning", action="store_true", help="Audit and explain open GitHub Code Scanning (SAST) security defects with CWE remediation playbooks")
+    parser.add_argument("--tool", default=None, help="Filter Code Scanning alerts by tool name (e.g. Semgrep, CodeQL, Trivy)")
+    parser.add_argument("--resolve-code-scanning", metavar="ALERT_NUM", help="Autonomously remediate a Code Scanning alert via Multi-Agent Pipeline (requires --repo, blocked on forks)")
+    parser.add_argument("--check-oss-upgrades", action="store_true", help="Analyze and explain OSS dependency upgrades (PRs, alerts, and detected ecosystems)")
     parser.add_argument("--severity", help="Filter Dependabot alerts by severity (low, medium, high, critical)")
     parser.add_argument("--ecosystem", help="Filter Dependabot alerts by ecosystem (npm, pip, gomod, cargo, maven, composer, nuget, etc.)")
     parser.add_argument("--sync-forks", action="store_true", help="Sync forked repositories with upstream changes")
@@ -1238,7 +1242,7 @@ def main():
             return None
         return args.repo if "/" in args.repo else f"{args.owner}/{args.repo}"
 
-    issue_agent_mode = bool(args.resolve or args.resolve_batch or args.migrate_branch)
+    issue_agent_mode = bool(args.resolve or args.resolve_batch or args.migrate_branch or args.resolve_code_scanning)
     if issue_agent_mode:
         from gh_helper.orchestrator import IssueOrchestrator
         from gh_helper.run_store import RunStore
@@ -1301,7 +1305,22 @@ def main():
             if result.get("status") != "SUCCESS":
                 sys.exit(1)
 
-        if not (args.all or args.scan_and_fix_all or args.sync_forks or args.force_reset_forks or args.check_stale or args.check_alerts):
+        if args.resolve_code_scanning:
+            repo_slug = _full_repo_slug()
+            if not repo_slug:
+                print("[-] --repo is required with --resolve-code-scanning")
+                sys.exit(2)
+            result = orchestrator.resolve_code_scanning_alert(
+                {**llm_payload, "repository": repo_slug, "alertNumber": str(args.resolve_code_scanning), "baseBranch": args.base_branch},
+                github_token=agent.token,
+                dry_run=args.dry_run,
+            )
+            for line in result.get("logs", []):
+                print(line)
+            if result.get("status") != "SUCCESS":
+                sys.exit(1)
+
+        if not (args.all or args.scan_and_fix_all or args.sync_forks or args.force_reset_forks or args.check_stale or args.check_alerts or args.check_code_scanning or args.check_oss_upgrades):
             return
 
     # Determine which maintenance actions to execute
@@ -1309,9 +1328,11 @@ def main():
     run_sync = args.sync_forks or args.force_reset_forks
     run_stale = args.check_stale
     run_alerts = args.check_alerts
+    run_code_scanning = args.check_code_scanning
+    run_oss_upgrades = args.check_oss_upgrades
 
     # If no specific action flag is provided, or if --all is passed, run ALL maintenance operations by default
-    if not (args.scan_and_fix_all or args.sync_forks or args.force_reset_forks or args.check_stale or args.check_alerts) or args.all:
+    if not (args.scan_and_fix_all or args.sync_forks or args.force_reset_forks or args.check_stale or args.check_alerts or args.check_code_scanning or args.check_oss_upgrades) or args.all:
         run_scan = True
         run_sync = True
         run_stale = True
@@ -1342,6 +1363,22 @@ def main():
     # 4. Check for Stale Repositories
     if run_stale:
         agent.identify_and_manage_stale_repos()
+
+    # 5. Code Scanning Security Defect Analysis
+    if run_code_scanning:
+        from gh_helper.code_scanning import assess_code_scanning_alerts
+        repos_to_check = [{"name": target_repo_name}] if target_repo_name else agent.get_all_repositories(verbose=False)
+        for r in repos_to_check:
+            assess_code_scanning_alerts(
+                agent.owner, r["name"], token=agent.token, severity=args.severity, tool_name=args.tool, verbose=True
+            )
+
+    # 6. Universal OSS Upgrade Analysis
+    if run_oss_upgrades:
+        from gh_helper.oss_upgrades import assess_repo_oss_upgrades
+        repos_to_check = [{"name": target_repo_name}] if target_repo_name else agent.get_all_repositories(verbose=False)
+        for r in repos_to_check:
+            assess_repo_oss_upgrades(agent.owner, r["name"], token=agent.token, verbose=True)
 
 if __name__ == "__main__":
     main()

@@ -10,8 +10,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import github_helper_agent as gha
+from gh_helper.code_scanning import explain_code_scanning_alert, extract_cwe_ids
 from gh_helper.llm_client import DEFAULT_GEMINI_BASE_URL, LLMClient, ToolCircuitBreakerError, discover_models
 from gh_helper.orchestrator import RESEARCHER_TOOLS, IssueOrchestrator, jaccard_similarity
+from gh_helper.oss_upgrades import analyze_oss_upgrade, classify_semver_change
 from gh_helper.repo_tools import RepoTools
 from gh_helper.run_store import RunStore
 from gh_helper.security import (
@@ -356,6 +358,64 @@ class TestHardenedWebServer(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+class TestCodeScanningAndOssUpgrades(unittest.TestCase):
+    def test_code_scanning_cwe_extraction_and_playbook(self):
+        raw_alert = {
+            "number": 7,
+            "state": "open",
+            "html_url": "https://github.com/jsoehner/demo/security/code-scanning/7",
+            "tool": {"name": "Semgrep"},
+            "rule": {
+                "id": "python.lang.security.audit.subprocess-shell-true",
+                "security_severity_level": "high",
+                "description": "Subprocess call with shell=True identified.",
+                "tags": ["security", "external/cwe/cwe-078"],
+            },
+            "most_recent_instance": {
+                "location": {"path": "app/runner.py", "start_line": 42},
+                "message": {"text": "Found subprocess call with shell=True"},
+                "ref": "refs/heads/main",
+            },
+        }
+        self.assertEqual(extract_cwe_ids(raw_alert["rule"]), ["CWE-78"])
+        explained = explain_code_scanning_alert(raw_alert)
+        self.assertEqual(explained["primary_cwe"], "CWE-78")
+        self.assertIn("Command Injection", explained["category"])
+        self.assertEqual(explained["location"], "app/runner.py:42")
+        self.assertEqual(explained["strategy"], "AUTOMATED_LLM_FIX")
+        self.assertGreaterEqual(len(explained["remediation_steps"]), 2)
+
+    def test_resolve_code_scanning_blocks_fork(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(db_path=os.path.join(tmp, "runs.db"))
+            orch = IssueOrchestrator(store)
+            with patch.object(RepoTools, "get_repo_metadata", return_value={"fork": True, "parent": {"full_name": "orig/repo"}}):
+                res = orch.resolve_code_scanning_alert(
+                    {"repository": "jsoehner/forked", "alertNumber": "7"}, github_token="tok"
+                )
+                self.assertEqual(res["status"], "FAILED")
+                self.assertIn("FORK GUARDRAIL BLOCKED", res["error"])
+
+    def test_oss_upgrade_semver_classification_and_framework_notes(self):
+        self.assertEqual(classify_semver_change("1.2.3", "1.2.4"), "PATCH")
+        self.assertEqual(classify_semver_change("1.2.3", "1.3.0"), "MINOR")
+        self.assertEqual(classify_semver_change("3.5.0", "4.0.0"), "MAJOR")
+        self.assertEqual(classify_semver_change("4.0.0", "4.1.0-M2"), "PRERELEASE")
+
+        info = analyze_oss_upgrade(
+            "org.springframework.boot:spring-boot-starter-web",
+            "3.5.16",
+            "4.0.0",
+            ecosystem="gradle",
+            security_advisory="CVE-2026-0001",
+        )
+        self.assertEqual(info["change_type"], "MAJOR")
+        self.assertEqual(info["risk"], "HIGH")
+        self.assertEqual(info["motivation"], "SECURITY")
+        self.assertTrue(any("Spring Boot" in n for n in info["framework_notes"]))
+        self.assertIn("./gradlew", info["verification_command"])
 
 
 if __name__ == "__main__":

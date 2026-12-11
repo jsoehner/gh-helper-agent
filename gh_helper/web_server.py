@@ -19,7 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .code_scanning import assess_code_scanning_alerts
 from .llm_client import discover_models
+from .oss_upgrades import assess_repo_oss_upgrades
 from .security import (
     SECURITY_HEADERS,
     SecurityValidationError,
@@ -260,6 +262,26 @@ def create_server(host, port, orchestrator, run_store, helper_agent_factory=None
                     self._send_json(200, summary)
                     return
 
+                # /api/repos/{owner}/{repo}/code-scanning
+                if len(parts) == 5 and parts[0] == "api" and parts[1] == "repos" and parts[4] == "code-scanning":
+                    owner, repo = validate_repo_slug(f"{parts[2]}/{parts[3]}")
+                    token = self._get_github_token()
+                    severity = (query.get("severity") or [None])[0]
+                    tool_name = (query.get("tool") or [None])[0]
+                    summary = assess_code_scanning_alerts(
+                        owner, repo, token=token, severity=severity, tool_name=tool_name, verbose=False
+                    )
+                    self._send_json(200, summary)
+                    return
+
+                # /api/repos/{owner}/{repo}/oss-upgrades
+                if len(parts) == 5 and parts[0] == "api" and parts[1] == "repos" and parts[4] == "oss-upgrades":
+                    owner, repo = validate_repo_slug(f"{parts[2]}/{parts[3]}")
+                    token = self._get_github_token()
+                    summary = assess_repo_oss_upgrades(owner, repo, token=token, verbose=False)
+                    self._send_json(200, summary)
+                    return
+
                 if path == "/api/models":
                     provider = (query.get("provider") or ["openai"])[0]
                     base_url = (query.get("baseUrl") or [""])[0]
@@ -380,6 +402,29 @@ def create_server(host, port, orchestrator, run_store, helper_agent_factory=None
                     repository = payload.get("repository")
                     run_id = orchestrator.start_helper_task_async(
                         "check-alerts", repository=repository, github_token=token, dry_run=dry_run
+                    )
+                    self._send_json(200, {"runId": run_id})
+                    return
+
+                if path == "/api/resolve-code-scanning":
+                    run_id = orchestrator.start_resolve_code_scanning_async(
+                        payload, github_token=token, dry_run=dry_run
+                    )
+                    self._send_json(200, {"runId": run_id})
+                    return
+
+                if path == "/api/check-code-scanning":
+                    repository = payload.get("repository")
+                    run_id = orchestrator.start_helper_task_async(
+                        "check-code-scanning", repository=repository, github_token=token, dry_run=dry_run
+                    )
+                    self._send_json(200, {"runId": run_id})
+                    return
+
+                if path == "/api/check-oss-upgrades":
+                    repository = payload.get("repository")
+                    run_id = orchestrator.start_helper_task_async(
+                        "check-oss-upgrades", repository=repository, github_token=token, dry_run=dry_run
                     )
                     self._send_json(200, {"runId": run_id})
                     return
