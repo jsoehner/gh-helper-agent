@@ -205,8 +205,18 @@ def create_server(host, port, orchestrator, run_store, helper_agent_factory=None
                     has_gemini_key = bool(
                         os.environ.get("GEMINI_API_KEY")
                         or os.environ.get("GOOGLE_API_KEY")
+                        or os.environ.get("GOOGLE_GEMINI_API_KEY")
                     )
+                    default_provider = os.environ.get("LLM_PROVIDER", "").strip().lower()
+                    if not default_provider:
+                        if has_gemini_key and not has_api_key:
+                            default_provider = "gemini"
+                        elif has_api_key:
+                            default_provider = "openai"
+                        else:
+                            default_provider = "ollama"
                     self._send_json(200, {
+                        "defaultProvider": default_provider,
                         "defaultOllamaUrl": os.environ.get("OLLAMA_URL", "http://localhost:11434"),
                         "defaultGeminiUrl": os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
                         "fallbackModel": os.environ.get("LLM_FALLBACK_MODEL", "qwen3:14B"),

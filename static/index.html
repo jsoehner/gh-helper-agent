@@ -418,14 +418,16 @@
             const res = await fetch("/api/config");
             if (res.ok) {
                 serverConfig = await res.json();
-                roleConfigs.primary.baseUrl = serverConfig.defaultOpenAiUrl;
-                roleConfigs.planner.baseUrl = serverConfig.defaultOpenAiUrl;
-                roleConfigs.worker.baseUrl = serverConfig.defaultOpenAiUrl;
-                if (serverConfig.defaultModel) {
-                    roleConfigs.primary.model = serverConfig.defaultModel;
-                    roleConfigs.planner.model = serverConfig.defaultModel;
-                    roleConfigs.worker.model = serverConfig.defaultModel;
-                }
+                const prov = serverConfig.defaultProvider || (serverConfig.hasGeminiApiKey && !serverConfig.hasApiKey ? "gemini" : "openai");
+                const baseUrl = prov === "gemini"
+                    ? (serverConfig.defaultGeminiUrl || "https://generativelanguage.googleapis.com/v1beta/openai")
+                    : (prov === "ollama" ? serverConfig.defaultOllamaUrl : serverConfig.defaultOpenAiUrl);
+                const defModel = serverConfig.defaultModel || (prov === "gemini" ? "gemini-2.5-pro" : (prov === "ollama" ? serverConfig.fallbackModel : "gpt-4o"));
+                ["primary", "planner", "worker"].forEach(role => {
+                    roleConfigs[role].provider = prov;
+                    roleConfigs[role].baseUrl = baseUrl;
+                    roleConfigs[role].model = defModel;
+                });
             }
         } catch (e) { console.warn("Config fetch failed", e); }
 
