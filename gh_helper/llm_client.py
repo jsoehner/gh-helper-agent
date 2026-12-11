@@ -217,7 +217,7 @@ class LLMClient:
             )
 
     def _chat_once(self, messages, tools):
-        """Send a single chat turn and return normalized (content, tool_calls)."""
+        """Send a single chat turn and return (content, tool_calls, raw_assistant_message)."""
         if self.provider == "ollama":
             payload = {
                 "model": self.model,
@@ -249,7 +249,7 @@ class LLMClient:
                     "name": fn.get("name", ""),
                     "arguments": args if isinstance(args, dict) else {},
                 })
-            return content, norm_calls
+            return content, norm_calls, msg
 
         # OpenAI / Gemini (OpenAI-compatible)
         self.validate_credentials()
@@ -273,7 +273,7 @@ class LLMClient:
         )
         choices = data.get("choices") or []
         if not choices:
-            return "", []
+            return "", [], None
         msg = choices[0].get("message") or {}
         content = msg.get("content") or ""
         raw_calls = msg.get("tool_calls") or []
@@ -291,7 +291,7 @@ class LLMClient:
                 "name": fn.get("name", ""),
                 "arguments": args if isinstance(args, dict) else {},
             })
-        return content, norm_calls
+        return content, norm_calls, msg
 
     def run_agent_loop(self, system_prompt, user_prompt, tool_schemas, tool_executor, logger=None):
         """
@@ -305,12 +305,18 @@ class LLMClient:
         tool_calls_count = 0
 
         while True:
-            content, tool_calls = self._chat_once(messages, tool_schemas)
+            content, tool_calls, raw_msg = self._chat_once(messages, tool_schemas)
             if not tool_calls:
                 return content
 
-            # Record assistant message with tool calls
-            if self.provider == "ollama":
+            # Preserve the raw assistant message verbatim so provider-specific fields
+            # (such as Gemini 3+ extra_content.google.thought_signature on tool_calls)
+            # are echoed back intact on subsequent turns.
+            if isinstance(raw_msg, dict) and raw_msg.get("tool_calls"):
+                assistant_entry = dict(raw_msg)
+                assistant_entry.setdefault("role", "assistant")
+                messages.append(assistant_entry)
+            elif self.provider == "ollama":
                 messages.append({
                     "role": "assistant",
                     "content": content,

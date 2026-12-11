@@ -235,12 +235,37 @@ class TestLLMClient(unittest.TestCase):
         models = discover_models("gemini", "", api_key=fake_gem)
         self.assertEqual([m["name"] for m in models], ["gemini-3.8-flash", "gemini-2.5-flash"])
 
-        mock_req.return_value = {"choices": [{"message": {"content": "Gemini fixed it!", "tool_calls": []}}]}
+        mock_req.side_effect = [
+            {
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_gem_1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"relative_path": ".github/dependabot.yml"}'},
+                            "extra_content": {"google": {"thought_signature": "sig-abc-123"}},
+                        }],
+                    }
+                }]
+            },
+            {
+                "choices": [{"message": {"content": "Gemini fixed it!", "tool_calls": []}}]
+            },
+        ]
         client = LLMClient("gemini", None, None, api_key=fake_gem)
         self.assertEqual(client.base_url, DEFAULT_GEMINI_BASE_URL)
         self.assertEqual(client.model, "gemini-3.8-flash")
-        out = client.run_agent_loop("sys", "usr", [], lambda n, a: "ok")
+        out = client.run_agent_loop("sys", "usr", [], lambda n, a: "version: 2")
         self.assertEqual(out, "Gemini fixed it!")
+        # Verify Gemini thought_signature was preserved in the second turn payload
+        second_call_messages = mock_req.call_args_list[-1].kwargs["payload"]["messages"]
+        assistant_turn = [m for m in second_call_messages if m.get("role") == "assistant"][0]
+        self.assertEqual(
+            assistant_turn["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "sig-abc-123",
+        )
 
         # Missing Gemini API key fails fast with actionable message
         with patch.dict(os.environ, {}, clear=True):
