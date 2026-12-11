@@ -15,8 +15,19 @@ from urllib.parse import urlparse
 from .security import redact_secrets, validate_llm_base_url
 
 DEFAULT_TIMEOUT_SECONDS = 2700  # 45 minutes (matches gh-issue-agent for local LLMs)
-MAX_TOOL_ITERATIONS = 15
+MAX_TOOL_ITERATIONS = 20
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+_READ_ONLY_TOOLS = {
+    "read_file",
+    "list_directory",
+    "find_files",
+    "grep_search",
+    "search_github_issues",
+    "get_github_issue",
+    "get_code_scanning_alert",
+    "get_pull_request_diff",
+    "get_git_diff",
+}
 
 
 class ToolCircuitBreakerError(RuntimeError):
@@ -293,16 +304,31 @@ class LLMClient:
             })
         return content, norm_calls, msg
 
-    def run_agent_loop(self, system_prompt, user_prompt, tool_schemas, tool_executor, logger=None):
+    def run_agent_loop(
+        self,
+        system_prompt,
+        user_prompt,
+        tool_schemas,
+        tool_executor,
+        logger=None,
+        strict_circuit_breaker=False,
+    ):
         """
         Execute an autonomous tool-calling conversation loop until the LLM returns
-        a final response without tool calls or hits the circuit breaker limit.
+        a final response without tool calls.
+
+        Anti-thrashing safeguards:
+        - Deduplicates repeated identical read-only tool calls.
+        - Warns the model when approaching the tool budget.
+        - When the budget is exhausted, performs a final tool-less synthesis turn
+          (unless strict_circuit_breaker=True, which raises ToolCircuitBreakerError).
         """
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
         tool_calls_count = 0
+        seen_readonly_calls = {}
 
         while True:
             content, tool_calls, raw_msg = self._chat_once(messages, tool_schemas)
@@ -342,23 +368,51 @@ class LLMClient:
                     ],
                 })
 
+            budget_exhausted = False
             for call in tool_calls:
                 tool_calls_count += 1
                 if tool_calls_count > self.max_tool_calls:
-                    raise ToolCircuitBreakerError(
-                        f"Circuit Breaker Tripped: Exceeded maximum tool iterations ({self.max_tool_calls})"
+                    if strict_circuit_breaker:
+                        raise ToolCircuitBreakerError(
+                            f"Circuit Breaker Tripped: Exceeded maximum tool iterations ({self.max_tool_calls})"
+                        )
+                    budget_exhausted = True
+                    result_str = (
+                        f"[Tool budget reached ({self.max_tool_calls}/{self.max_tool_calls})]. "
+                        "Do not call any more tools; provide your final response now."
                     )
-                tool_name = call["name"]
-                tool_args = call["arguments"]
-                if logger:
-                    logger(f"[Tool #{tool_calls_count}/{self.max_tool_calls}] {tool_name}({list(tool_args.keys())})")
-                try:
-                    result = tool_executor(tool_name, tool_args)
-                except Exception as exc:
-                    result = f"Tool error ({tool_name}): {redact_secrets(str(exc))}"
-                result_str = str(result)
-                if len(result_str) > 20000:
-                    result_str = result_str[:20000] + "\n... (output truncated)"
+                else:
+                    tool_name = call["name"]
+                    tool_args = call["arguments"]
+                    arg_preview = ", ".join(
+                        f"{k}={repr(str(v)[:60])}" for k, v in (tool_args or {}).items()
+                    )
+                    if logger:
+                        logger(f"[Tool #{tool_calls_count}/{self.max_tool_calls}] {tool_name}({arg_preview})")
+
+                    dedup_key = (tool_name, json.dumps(tool_args or {}, sort_keys=True))
+                    if tool_name in _READ_ONLY_TOOLS and dedup_key in seen_readonly_calls:
+                        result_str = (
+                            f"[Cached] Already called {tool_name} with identical arguments earlier. "
+                            "Reuse the previous output and proceed to your next step."
+                        )
+                    else:
+                        try:
+                            result = tool_executor(tool_name, tool_args)
+                        except Exception as exc:
+                            result = f"Tool error ({tool_name}): {redact_secrets(str(exc))}"
+                        result_str = str(result)
+                        if len(result_str) > 20000:
+                            result_str = result_str[:20000] + "\n... (output truncated)"
+                        if tool_name in _READ_ONLY_TOOLS:
+                            seen_readonly_calls[dedup_key] = True
+
+                    remaining = self.max_tool_calls - tool_calls_count
+                    if remaining in (3, 1):
+                        result_str += (
+                            f"\n\n[BUDGET NOTICE: Only {remaining} tool call(s) remaining in this stage. "
+                            "Stop exploring and complete your final response.]"
+                        )
 
                 if self.provider == "ollama":
                     messages.append({
@@ -372,3 +426,13 @@ class LLMClient:
                         "name": tool_name,
                         "content": result_str,
                     })
+
+            if budget_exhausted:
+                if logger:
+                    logger(f"[*] Tool budget ({self.max_tool_calls}) reached; requesting final synthesis without tools...")
+                messages.append({
+                    "role": "user",
+                    "content": "Tool budget reached. Synthesize your final response now using the information already gathered.",
+                })
+                final_content, _, _ = self._chat_once(messages, tools=None)
+                return final_content

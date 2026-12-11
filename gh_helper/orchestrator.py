@@ -61,12 +61,27 @@ REVIEWER_TOOLS = {
     "merge_pull_request",
 }
 
+CODE_SCANNING_RESEARCHER_TOOLS = {
+    "read_file",
+    "grep_search",
+    "list_directory",
+    "find_files",
+}
+
+CODE_SCANNING_RESEARCHER_PROMPT = (
+    "You are a focused Security Analyst Researcher Agent. The Code Scanning alert details and the "
+    "affected file contents are ALREADY provided in the user prompt. Do NOT search GitHub issues, "
+    "do NOT re-fetch the alert, and do NOT explore unrelated directories. Only read another file if "
+    "strictly required to understand a direct import or caller. Produce a concise, exact "
+    "Implementation Plan (which file, exact lines/changes, and how to test) in as few tool calls as possible (ideally 0-2)."
+)
+
 RESEARCHER_SYSTEM_PROMPT = (
     "You are an Expert Technical Analyst Researcher Agent. Your goal is to navigate the codebase, "
     "understand the issue or PR, and create a strict Implementation Plan detailing exactly which "
-    "files to change and how. Before starting, check for other open issues related to the same goal "
-    "using 'search_github_issues'. If you find older duplicate or superseded issues, close them first "
-    "using 'close_github_issue'. Do NOT attempt to write files or submit PRs."
+    "files to change and how. Keep tool calls minimal and focused (avoid broad directory walks). "
+    "Before starting, check once for duplicate open issues using 'search_github_issues'. "
+    "Do NOT attempt to write files or submit PRs."
 )
 
 WORKER_SYSTEM_PROMPT = (
@@ -521,6 +536,21 @@ class IssueOrchestrator:
             log(f"Why: {alert_info['explanation']}")
 
             repo_path = tools.setup_repository(owner, repo, base_branch=base_branch, run_id=run_id)
+            target_file_snippet = ""
+            if alert_info.get("path"):
+                raw_file = tools.read_file(alert_info["path"])
+                if not raw_file.startswith("Error:"):
+                    lines = raw_file.splitlines()
+                    if len(lines) <= 200:
+                        numbered = "\n".join(f"{i + 1}: {ln}" for i, ln in enumerate(lines))
+                    else:
+                        sl = max(1, (alert_info.get("start_line") or 1) - 40)
+                        el = min(len(lines), (alert_info.get("end_line") or sl) + 60)
+                        numbered = "\n".join(f"{i + 1}: {lines[i]}" for i in range(sl - 1, el))
+                    target_file_snippet = (
+                        f"\n\nPre-loaded Target File (`{alert_info['path']}`):\n```\n{numbered}\n```\n"
+                    )
+
             steps_text = "\n".join(f"- {s}" for s in alert_info["remediation_steps"])
             task_prompt = (
                 f"Remediate GitHub Code Scanning Alert #{alert_num} in {owner}/{repo} (base branch '{base_branch}').\n"
@@ -529,17 +559,18 @@ class IssueOrchestrator:
                 f"Location: {alert_info['location']}\n"
                 f"Scanner Message: {alert_info['message']}\n"
                 f"Why this is dangerous: {alert_info['explanation']}\n"
-                f"Recommended Remediation Steps:\n{steps_text}\n"
-                f"Inspect the vulnerable code, apply a clean defense-in-depth fix, add a unit test covering the security defect, "
-                f"verify tests pass, and submit a Pull Request."
+                f"Recommended Remediation Steps:\n{steps_text}"
+                f"{target_file_snippet}\n"
+                f"Inspect the vulnerable code, apply a clean defense-in-depth fix, add or run tests if applicable, "
+                f"and submit a Pull Request."
             )
 
             log("Stage 1/3: Researcher analyzing vulnerable code and drafting remediation plan...")
             plan = researcher.run_agent_loop(
-                RESEARCHER_SYSTEM_PROMPT,
+                CODE_SCANNING_RESEARCHER_PROMPT,
                 task_prompt,
-                tools.get_tool_schemas(RESEARCHER_TOOLS),
-                lambda n, a: tools.execute_tool(n, a, RESEARCHER_TOOLS, base_branch=base_branch),
+                tools.get_tool_schemas(CODE_SCANNING_RESEARCHER_TOOLS),
+                lambda n, a: tools.execute_tool(n, a, CODE_SCANNING_RESEARCHER_TOOLS, base_branch=base_branch),
                 logger=log,
             )
 

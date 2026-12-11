@@ -224,9 +224,20 @@ class TestLLMClient(unittest.TestCase):
                 }
             }]
         }
+        # Strict circuit breaker trips when max_tool_calls exceeded
         client_low = LLMClient("openai", "https://api.openai.com/v1", "gpt-4o", api_key="test", max_tool_calls=2)
         with self.assertRaises(ToolCircuitBreakerError):
-            client_low.run_agent_loop("sys", "usr", [], lambda n, a: "ok")
+            client_low.run_agent_loop("sys", "usr", [], lambda n, a: "ok", strict_circuit_breaker=True)
+
+        # Graceful wrap-up synthesizes final answer instead of crashing when budget exhausted
+        mock_req.side_effect = [
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "list_directory", "arguments": "{}"}}]}}]},
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "list_directory", "arguments": "{}"}}]}}]},
+            {"choices": [{"message": {"content": "Synthesized plan!", "tool_calls": []}}]},
+        ]
+        client_graceful = LLMClient("openai", "https://api.openai.com/v1", "gpt-4o", api_key="test", max_tool_calls=1)
+        out_graceful = client_graceful.run_agent_loop("sys", "usr", [], lambda n, a: "file1.py")
+        self.assertEqual(out_graceful, "Synthesized plan!")
 
     @patch("gh_helper.llm_client._http_json_request")
     def test_gemini_provider_defaults_discovery_and_chat(self, mock_req):
