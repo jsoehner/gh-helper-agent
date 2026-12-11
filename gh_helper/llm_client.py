@@ -8,6 +8,7 @@ and a per-stage tool-call circuit breaker (max 15 tool calls).
 
 import http.client
 import json
+import os
 import ssl
 from urllib.parse import urlparse
 
@@ -114,10 +115,20 @@ def discover_models(provider, base_url, api_key=None):
     # OpenAI / Gemini (OpenAI-compatible) / OpenAI-compatible
     try:
         headers = {}
-        effective_key = api_key
+        effective_key = (api_key or "").strip().strip("'\"")
         if not effective_key and provider_norm == "gemini":
-            import os
-            effective_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
+            effective_key = (
+                os.environ.get("GEMINI_API_KEY")
+                or os.environ.get("GOOGLE_API_KEY")
+                or os.environ.get("GOOGLE_GEMINI_API_KEY")
+                or os.environ.get("LLM_API_KEY", "")
+            ).strip().strip("'\"")
+        elif not effective_key and provider_norm == "openai":
+            effective_key = (
+                os.environ.get("LLM_API_KEY")
+                or os.environ.get("SPRING_AI_OPENAI_API_KEY")
+                or os.environ.get("OPENAI_API_KEY", "")
+            ).strip().strip("'\"")
         if effective_key and effective_key != "YOUR_OPENAI_API_KEY_HERE":
             headers["Authorization"] = f"Bearer {effective_key}"
         models_data = _http_json_request(f"{safe_base}/models", headers=headers, timeout=15)
@@ -167,9 +178,37 @@ class LLMClient:
             else:
                 model = "gpt-4o"
         self.model = model
-        self.api_key = api_key or ""
+        clean_key = (api_key or "").strip().strip("'\"")
+        if not clean_key:
+            if self.provider == "gemini":
+                clean_key = (
+                    os.environ.get("GEMINI_API_KEY")
+                    or os.environ.get("GOOGLE_API_KEY")
+                    or os.environ.get("GOOGLE_GEMINI_API_KEY")
+                    or os.environ.get("LLM_API_KEY", "")
+                ).strip().strip("'\"")
+            elif self.provider == "openai":
+                clean_key = (
+                    os.environ.get("LLM_API_KEY")
+                    or os.environ.get("SPRING_AI_OPENAI_API_KEY")
+                    or os.environ.get("OPENAI_API_KEY", "")
+                ).strip().strip("'\"")
+        self.api_key = clean_key
         self.timeout = timeout
         self.max_tool_calls = max_tool_calls
+
+    def validate_credentials(self):
+        """Fail fast before cloning repos if a cloud LLM provider is missing its API key."""
+        if self.provider == "gemini" and not self.api_key:
+            raise LLMClientError(
+                "Google Gemini API key is missing. Set GEMINI_API_KEY (or GOOGLE_API_KEY) in .env / environment, "
+                "or enter your Gemini API key in the Web UI 'API Key' field."
+            )
+        if self.provider == "openai" and "api.openai.com" in self.base_url and not self.api_key:
+            raise LLMClientError(
+                "OpenAI API key is missing. Set OPENAI_API_KEY in .env / environment, "
+                "or enter your API key in the Web UI 'API Key' field."
+            )
 
     def _chat_once(self, messages, tools):
         """Send a single chat turn and return normalized (content, tool_calls)."""
@@ -206,7 +245,8 @@ class LLMClient:
                 })
             return content, norm_calls
 
-        # OpenAI / OpenAI-compatible
+        # OpenAI / Gemini (OpenAI-compatible)
+        self.validate_credentials()
         headers = {}
         if self.api_key and self.api_key != "YOUR_OPENAI_API_KEY_HERE":
             headers["Authorization"] = f"Bearer {self.api_key}"

@@ -112,47 +112,59 @@ class IssueOrchestrator:
         self.helper_agent_factory = helper_agent_factory
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
 
+    def _default_key_for_provider(self, provider):
+        prov = (provider or "openai").strip().lower()
+        if prov == "ollama":
+            return ""
+        if prov == "gemini":
+            return (
+                os.environ.get("GEMINI_API_KEY")
+                or os.environ.get("GOOGLE_API_KEY")
+                or os.environ.get("GOOGLE_GEMINI_API_KEY")
+                or os.environ.get("LLM_API_KEY", "")
+            ).strip().strip("'\"")
+        return (
+            os.environ.get("LLM_API_KEY")
+            or os.environ.get("SPRING_AI_OPENAI_API_KEY")
+            or os.environ.get("OPENAI_API_KEY", "")
+        ).strip().strip("'\"")
+
     def _resolve_llm_defaults(self, config):
         cfg = dict(config or {})
         provider = (cfg.get("llmProvider") or os.environ.get("LLM_PROVIDER", "openai")).strip()
         prov_lower = provider.lower()
         if prov_lower == "ollama":
             default_url = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-            default_key = ""
             default_model = "qwen3:14B"
         elif prov_lower == "gemini":
             default_url = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
-            default_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
             default_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro")
         else:
             default_url = os.environ.get("SPRING_AI_OPENAI_BASE_URL", os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"))
-            default_key = (
-                os.environ.get("LLM_API_KEY")
-                or os.environ.get("SPRING_AI_OPENAI_API_KEY")
-                or os.environ.get("OPENAI_API_KEY", "")
-            )
             default_model = "gpt-4o"
 
         base_url = cfg.get("llmBaseUrl") or default_url
-        api_key = cfg.get("llmApiKey") or default_key
+        api_key = (cfg.get("llmApiKey") or "").strip().strip("'\"") or self._default_key_for_provider(provider)
         model = (
             cfg.get("llmModel")
             or os.environ.get("LLM_MODEL")
             or os.environ.get("SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL")
             or default_model
         )
+        planner_provider = (cfg.get("plannerProvider") or provider).strip()
+        worker_provider = (cfg.get("workerProvider") or provider).strip()
         return {
             "provider": provider,
             "base_url": base_url,
             "api_key": api_key,
             "model": model,
-            "planner_provider": cfg.get("plannerProvider") or provider,
+            "planner_provider": planner_provider,
             "planner_base_url": cfg.get("plannerBaseUrl") or base_url,
-            "planner_api_key": cfg.get("plannerApiKey") or api_key,
+            "planner_api_key": (cfg.get("plannerApiKey") or "").strip().strip("'\"") or api_key or self._default_key_for_provider(planner_provider),
             "planner_model": cfg.get("plannerModel") or model,
-            "worker_provider": cfg.get("workerProvider") or provider,
+            "worker_provider": worker_provider,
             "worker_base_url": cfg.get("workerBaseUrl") or base_url,
-            "worker_api_key": cfg.get("workerApiKey") or api_key,
+            "worker_api_key": (cfg.get("workerApiKey") or "").strip().strip("'\"") or api_key or self._default_key_for_provider(worker_provider),
             "worker_model": cfg.get("workerModel") or model,
             "reviewer_model": cfg.get("reviewerModel") or model,
             "git_user_name": cfg.get("gitUserName") or "GitHub Helper Agent",
@@ -483,6 +495,23 @@ class IssueOrchestrator:
             # HARD FORK GUARDRAIL
             tools.ensure_not_fork(owner, repo, action="remediate code scanning alert in")
 
+            # Validate LLM credentials BEFORE cloning the repository
+            researcher = LLMClient(
+                llm_cfg["planner_provider"], llm_cfg["planner_base_url"],
+                llm_cfg["planner_model"], llm_cfg["planner_api_key"],
+            )
+            worker = LLMClient(
+                llm_cfg["worker_provider"], llm_cfg["worker_base_url"],
+                llm_cfg["worker_model"], llm_cfg["worker_api_key"],
+            )
+            reviewer = LLMClient(
+                llm_cfg["provider"], llm_cfg["base_url"],
+                llm_cfg["reviewer_model"], llm_cfg["api_key"],
+            )
+            researcher.validate_credentials()
+            worker.validate_credentials()
+            reviewer.validate_credentials()
+
             alert_info = get_code_scanning_alert_detail(owner, repo, int(alert_num), token=github_token)
             if not alert_info:
                 raise RuntimeError(f"Code Scanning Alert #{alert_num} not found or inaccessible.")
@@ -503,19 +532,6 @@ class IssueOrchestrator:
                 f"Recommended Remediation Steps:\n{steps_text}\n"
                 f"Inspect the vulnerable code, apply a clean defense-in-depth fix, add a unit test covering the security defect, "
                 f"verify tests pass, and submit a Pull Request."
-            )
-
-            researcher = LLMClient(
-                llm_cfg["planner_provider"], llm_cfg["planner_base_url"],
-                llm_cfg["planner_model"], llm_cfg["planner_api_key"],
-            )
-            worker = LLMClient(
-                llm_cfg["worker_provider"], llm_cfg["worker_base_url"],
-                llm_cfg["worker_model"], llm_cfg["worker_api_key"],
-            )
-            reviewer = LLMClient(
-                llm_cfg["provider"], llm_cfg["base_url"],
-                llm_cfg["reviewer_model"], llm_cfg["api_key"],
             )
 
             log("Stage 1/3: Researcher analyzing vulnerable code and drafting remediation plan...")

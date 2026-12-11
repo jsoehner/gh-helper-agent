@@ -242,6 +242,13 @@ class TestLLMClient(unittest.TestCase):
         out = client.run_agent_loop("sys", "usr", [], lambda n, a: "ok")
         self.assertEqual(out, "Gemini fixed it!")
 
+        # Missing Gemini API key fails fast with actionable message
+        with patch.dict(os.environ, {}, clear=True):
+            missing_client = LLMClient("gemini", None, None, api_key="")
+            with self.assertRaises(Exception) as ctx:
+                missing_client.validate_credentials()
+            self.assertIn("GEMINI_API_KEY", str(ctx.exception))
+
 
 class TestRepoToolsAndOrchestrator(unittest.TestCase):
     def test_file_tools_and_dependabot_cooldown(self):
