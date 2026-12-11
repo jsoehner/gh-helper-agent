@@ -1,0 +1,322 @@
+"""
+Zero-dependency LLM client supporting Ollama and OpenAI-compatible APIs.
+
+Uses Python standard library http.client with explicit User-Agent headers,
+SSRF URL validation, 45-minute read timeouts (for local/slow Ollama models),
+and a per-stage tool-call circuit breaker (max 15 tool calls).
+"""
+
+import http.client
+import json
+import ssl
+from urllib.parse import urlparse
+
+from .security import redact_secrets, validate_llm_base_url
+
+DEFAULT_TIMEOUT_SECONDS = 2700  # 45 minutes (matches gh-issue-agent for local LLMs)
+MAX_TOOL_ITERATIONS = 15
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+class ToolCircuitBreakerError(RuntimeError):
+    """Raised when an agent stage exceeds the maximum allowed tool iterations."""
+
+
+class LLMClientError(RuntimeError):
+    """Raised on unrecoverable LLM HTTP or protocol errors."""
+
+
+def _http_json_request(url, method="GET", payload=None, headers=None, timeout=DEFAULT_TIMEOUT_SECONDS):
+    """Perform an HTTP/HTTPS JSON request using stdlib http.client."""
+    safe_url = validate_llm_base_url(url)
+    parsed = urlparse(safe_url)
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+
+    req_headers = {
+        "User-Agent": "gh-helper-agent",
+        "Accept": "application/json",
+    }
+    if headers:
+        req_headers.update(headers)
+
+    body = None
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+        req_headers["Content-Type"] = "application/json"
+
+    conn = None
+    try:
+        if parsed.scheme == "https":
+            context = ssl.create_default_context()
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)  # nosemgrep: httpsconnection-detected, python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn.request(method, path, body=body, headers=req_headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        if 200 <= resp.status < 300:
+            return json.loads(raw) if raw.strip() else {}
+        raise LLMClientError(f"LLM API HTTP {resp.status}: {redact_secrets(raw[:500])}")
+    except LLMClientError:
+        raise
+    except TimeoutError as exc:
+        raise LLMClientError("LLM Request Timed Out") from exc
+    except Exception as exc:
+        raise LLMClientError(f"LLM request failed: {redact_secrets(str(exc))}") from exc
+    finally:
+        if conn:
+            conn.close()
+
+
+def discover_models(provider, base_url, api_key=None):
+    """Discover available models from Ollama (/api/tags + /api/ps), Gemini, or OpenAI (/models)."""
+    provider_norm = (provider or "openai").strip().lower()
+    if not base_url:
+        if provider_norm == "ollama":
+            base_url = "http://localhost:11434"
+        elif provider_norm == "gemini":
+            base_url = DEFAULT_GEMINI_BASE_URL
+        else:
+            base_url = "https://api.openai.com/v1"
+    safe_base = validate_llm_base_url(base_url)
+
+    if provider_norm == "ollama":
+        try:
+            tags_data = _http_json_request(f"{safe_base}/api/tags", timeout=15)
+            models = tags_data.get("models") or []
+            loaded = set()
+            try:
+                ps_data = _http_json_request(f"{safe_base}/api/ps", timeout=10)
+                for m in ps_data.get("models") or []:
+                    if isinstance(m, dict) and m.get("name"):
+                        loaded.add(m["name"])
+            except Exception:
+                pass
+            result = []
+            for m in models:
+                if isinstance(m, dict) and m.get("name"):
+                    name = m["name"]
+                    result.append({"name": name, "status": "Loaded" if name in loaded else "Available"})
+            if result:
+                return result
+        except Exception:
+            pass
+        return [
+            {"name": "llama3.2:latest", "status": "Offline Fallback"},
+            {"name": "qwen2.5:latest", "status": "Offline Fallback"},
+            {"name": "qwen3:14B", "status": "Offline Fallback"},
+        ]
+
+    # OpenAI / Gemini (OpenAI-compatible) / OpenAI-compatible
+    try:
+        headers = {}
+        effective_key = api_key
+        if not effective_key and provider_norm == "gemini":
+            import os
+            effective_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
+        if effective_key and effective_key != "YOUR_OPENAI_API_KEY_HERE":
+            headers["Authorization"] = f"Bearer {effective_key}"
+        models_data = _http_json_request(f"{safe_base}/models", headers=headers, timeout=15)
+        data = models_data.get("data") or []
+        result = []
+        for m in data:
+            if isinstance(m, dict) and m.get("id"):
+                model_id = str(m["id"])
+                if provider_norm == "gemini" and model_id.startswith("models/"):
+                    model_id = model_id[len("models/"):]
+                result.append({"name": model_id, "status": "Available"})
+        if result:
+            return result
+    except Exception:
+        pass
+    if provider_norm == "gemini":
+        return [
+            {"name": "gemini-2.5-pro", "status": "Offline Fallback"},
+            {"name": "gemini-2.5-flash", "status": "Offline Fallback"},
+            {"name": "gemini-2.0-flash", "status": "Offline Fallback"},
+        ]
+    return [
+        {"name": "gpt-4o", "status": "Offline Fallback"},
+        {"name": "gpt-4o-mini", "status": "Offline Fallback"},
+        {"name": "gpt-3.5-turbo", "status": "Offline Fallback"},
+    ]
+
+
+class LLMClient:
+    """Unified chat-with-tools client for Ollama, Google Gemini, and OpenAI-compatible endpoints."""
+
+    def __init__(self, provider, base_url, model, api_key=None, timeout=DEFAULT_TIMEOUT_SECONDS, max_tool_calls=MAX_TOOL_ITERATIONS):
+        self.provider = (provider or "openai").strip().lower()
+        if not base_url:
+            if self.provider == "ollama":
+                base_url = "http://localhost:11434"
+            elif self.provider == "gemini":
+                base_url = DEFAULT_GEMINI_BASE_URL
+            else:
+                base_url = "https://api.openai.com/v1"
+        self.base_url = validate_llm_base_url(base_url)
+        if not model:
+            if self.provider == "ollama":
+                model = "qwen3:14B"
+            elif self.provider == "gemini":
+                model = "gemini-2.5-pro"
+            else:
+                model = "gpt-4o"
+        self.model = model
+        self.api_key = api_key or ""
+        self.timeout = timeout
+        self.max_tool_calls = max_tool_calls
+
+    def _chat_once(self, messages, tools):
+        """Send a single chat turn and return normalized (content, tool_calls)."""
+        if self.provider == "ollama":
+            payload = {
+                "model": self.model,
+                "messages": messages,
+                "stream": False,
+            }
+            if tools:
+                payload["tools"] = tools
+            data = _http_json_request(
+                f"{self.base_url}/api/chat",
+                method="POST",
+                payload=payload,
+                timeout=self.timeout,
+            )
+            msg = data.get("message") or {}
+            content = msg.get("content") or ""
+            raw_calls = msg.get("tool_calls") or []
+            norm_calls = []
+            for idx, call in enumerate(raw_calls):
+                fn = call.get("function") or {}
+                args = fn.get("arguments") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except Exception:
+                        args = {}
+                norm_calls.append({
+                    "id": call.get("id") or f"ollama_call_{idx}",
+                    "name": fn.get("name", ""),
+                    "arguments": args if isinstance(args, dict) else {},
+                })
+            return content, norm_calls
+
+        # OpenAI / OpenAI-compatible
+        headers = {}
+        if self.api_key and self.api_key != "YOUR_OPENAI_API_KEY_HERE":
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        payload = {
+            "model": self.model,
+            "messages": messages,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        data = _http_json_request(
+            f"{self.base_url}/chat/completions",
+            method="POST",
+            payload=payload,
+            headers=headers,
+            timeout=self.timeout,
+        )
+        choices = data.get("choices") or []
+        if not choices:
+            return "", []
+        msg = choices[0].get("message") or {}
+        content = msg.get("content") or ""
+        raw_calls = msg.get("tool_calls") or []
+        norm_calls = []
+        for idx, call in enumerate(raw_calls):
+            fn = call.get("function") or {}
+            args = fn.get("arguments") or "{}"
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            norm_calls.append({
+                "id": call.get("id") or f"call_{idx}",
+                "name": fn.get("name", ""),
+                "arguments": args if isinstance(args, dict) else {},
+            })
+        return content, norm_calls
+
+    def run_agent_loop(self, system_prompt, user_prompt, tool_schemas, tool_executor, logger=None):
+        """
+        Execute an autonomous tool-calling conversation loop until the LLM returns
+        a final response without tool calls or hits the circuit breaker limit.
+        """
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        tool_calls_count = 0
+
+        while True:
+            content, tool_calls = self._chat_once(messages, tool_schemas)
+            if not tool_calls:
+                return content
+
+            # Record assistant message with tool calls
+            if self.provider == "ollama":
+                messages.append({
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": [
+                        {"function": {"name": c["name"], "arguments": c["arguments"]}}
+                        for c in tool_calls
+                    ],
+                })
+            else:
+                messages.append({
+                    "role": "assistant",
+                    "content": content or None,
+                    "tool_calls": [
+                        {
+                            "id": c["id"],
+                            "type": "function",
+                            "function": {
+                                "name": c["name"],
+                                "arguments": json.dumps(c["arguments"]),
+                            },
+                        }
+                        for c in tool_calls
+                    ],
+                })
+
+            for call in tool_calls:
+                tool_calls_count += 1
+                if tool_calls_count > self.max_tool_calls:
+                    raise ToolCircuitBreakerError(
+                        f"Circuit Breaker Tripped: Exceeded maximum tool iterations ({self.max_tool_calls})"
+                    )
+                tool_name = call["name"]
+                tool_args = call["arguments"]
+                if logger:
+                    logger(f"[Tool #{tool_calls_count}/{self.max_tool_calls}] {tool_name}({list(tool_args.keys())})")
+                try:
+                    result = tool_executor(tool_name, tool_args)
+                except Exception as exc:
+                    result = f"Tool error ({tool_name}): {redact_secrets(str(exc))}"
+                result_str = str(result)
+                if len(result_str) > 20000:
+                    result_str = result_str[:20000] + "\n... (output truncated)"
+
+                if self.provider == "ollama":
+                    messages.append({
+                        "role": "tool",
+                        "content": result_str,
+                    })
+                else:
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "name": tool_name,
+                        "content": result_str,
+                    })

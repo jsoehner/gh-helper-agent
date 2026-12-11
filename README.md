@@ -10,11 +10,18 @@ An automated maintenance and remediation agent for GitHub repositories.
 ## 🚀 Features
 
 - **Automated Repository Audit**: Analyzes your most active repositories sorted by recent updates.
+- **Hard Fork Guardrail**: Enforced at the code layer—forked repositories are never modified, merged, or branch-migrated directly; they are only updated from upstream via `--sync-forks`.
+- **Autonomous LLM Issue & PR Resolution (Merged from `gh-issue-agent`)**:
+  - **Multi-Agent Pipeline (`--resolve`)**: Least-privilege Researcher → Worker (with `verify_build_and_tests` for Gradle, Maven, npm, Python, Go, Cargo) → Reviewer pipeline with Jaccard duplicate-issue detection and a 15-call tool circuit breaker.
+  - **Single-Agent Batch Evaluator (`--resolve-batch`)**: Sequentially evaluates all open issues & PRs oldest-first.
+  - **Ollama, Google Gemini & OpenAI-Compatible Support**: Pure stdlib `http.client` with 45-minute timeout, model discovery (`/api/tags`, `/api/ps`, `/models`), and unified or per-role model selection (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, or `--llm-api-key`).
+- **Branch Migration (`--migrate-branch`)**: Renames `master` → `main`, updates GitHub default branch, and deletes remote `master` (blocked on forks).
+- **Hardened Web UI & REST API Dashboard (`--serve`)**: Dark glassmorphic UI with live run terminal, SQLite WAL persistence (`data/runs.db`, no Redis required), defense-in-depth HTTP security headers, XSS escaping, and legacy `/issue/create-pr` compatibility.
 - **Dependabot Alert Assessment & Remediation**: Audits open Dependabot security advisories across repositories, classifies them into 6 remediation strategies (`MERGE_DEPENDABOT_PR`, `PATCH_UPGRADE`, `MAJOR_UPGRADE`, `TRANSITIVE_LOCKFILE_UPDATE`, `WORKAROUND_OR_MITIGATION`, `DEV_DEPENDENCY_RISK_ACCEPTANCE`), and outputs ecosystem-tailored CLI commands (`--check-alerts`).
 - **Scan & Fix All Repositories**: Automatically iterates through all repositories to resolve open issues, Dependabot PRs, and security alerts (`--scan-and-fix-all`).
 - **Fork Synchronization**: Syncs forked repositories with merged updates from their original upstream repositories (`--sync-forks`).
 - **Stale Repository Cleanup**: Identifies repositories inactive for >1 year and prompts for confirmation before deletion (`--check-stale`).
-- **Dependabot PR Automation**: Automatically merges approved dependency pull requests using squash merge.
+- **Dependabot PR Automation**: Automatically merges approved dependency pull requests using squash merge (skipped on forks).
 - **Security Scan Deduplication**: Identifies automated scanner notifications (e.g., Semgrep findings) and deduplicates older historical issues while keeping the latest active issue open.
 - **Notification Cleanup**: Automatically closes resolved dependency notification issues.
 - **Dry-Run Support**: Inspect expected maintenance operations safely before executing changes.
@@ -89,12 +96,38 @@ python3 github_helper_agent.py --owner jsoehner --scan-and-fix-all
 
 ### Sync Forked Repositories
 ```bash
+# Standard fast-forward / merge-upstream sync
 python3 github_helper_agent.py --owner jsoehner --sync-forks
+
+# Discard local divergent commits on fork(s) and force-reset to match upstream HEAD
+python3 github_helper_agent.py --owner jsoehner --force-reset-forks
+python3 github_helper_agent.py --owner jsoehner --repo my-fork --force-reset-forks
 ```
 
 ### Identify Stale Repositories (>1 Year Inactive)
 ```bash
 python3 github_helper_agent.py --owner jsoehner --check-stale
+```
+
+### Start the Unified Web UI & REST API Dashboard
+```bash
+python3 github_helper_agent.py --serve --host 127.0.0.1 --port 8080
+```
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to browse repositories, inspect Issues/PRs/Dependabot Alerts, configure Ollama/OpenAI models, launch single/batch autonomous resolution, sync forks, or migrate `master` → `main`.
+
+### Autonomous LLM Issue / PR Resolution (CLI)
+```bash
+# Resolve a single issue using the Multi-Agent Pipeline (Researcher -> Worker -> Reviewer)
+python3 github_helper_agent.py --resolve jsoehner/my-repo/issues/42 --llm-provider ollama --llm-model qwen3:14B
+
+# Resolve using Google Gemini (reads GEMINI_API_KEY / GOOGLE_API_KEY from env or --llm-api-key)
+GEMINI_API_KEY="AIza..." python3 github_helper_agent.py --resolve jsoehner/my-repo/issues/42 --llm-provider gemini --llm-model gemini-2.5-pro
+
+# Batch-evaluate all open issues & PRs in a repository (oldest first)
+python3 github_helper_agent.py --repo jsoehner/my-repo --resolve-batch --llm-provider openai --llm-model gpt-4o
+
+# Migrate default branch from master to main (blocked on forked repos)
+python3 github_helper_agent.py --repo jsoehner/my-repo --migrate-branch
 ```
 
 ## 🤖 Subagent & Context Management

@@ -140,7 +140,8 @@ class GitHubHelperAgent:
         if not self.token:
             print("[!] Warning: GITHUB_TOKEN environment variable is not set.")
         self.headers = {
-            "Accept": "application/vnd.github.v3+json"
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "gh-helper-agent",
         }
         if self.token:
             self.headers["Authorization"] = f"token {self.token}"
@@ -649,14 +650,41 @@ class GitHubHelperAgent:
             summaries[repo_name] = res
         return summaries
 
-    def process_repository(self, repo_name):
+    def is_fork_repository(self, repo_name):
+        """Check whether the target repository is a fork via GitHub REST API."""
+        repo_data = self._api_call(f"/repos/{self.owner}/{repo_name}")
+        if isinstance(repo_data, dict):
+            return bool(repo_data.get("fork", False))
+        return False
+
+    def process_repository(self, repo_name, is_fork=None):
+        if is_fork is None:
+            is_fork = self.is_fork_repository(repo_name)
         issues, prs = self.get_open_issues_and_prs(repo_name)
         # Assess Dependabot security alerts first to display full line summary cleanly
         alerts_summary = self.assess_dependabot_alerts(repo_name, open_prs=prs, verbose=False)
         alerts_count = alerts_summary.get("total", 0)
 
         total_items = len(issues) + len(prs)
-        print(f"  [*] Repository: {repo_name:<44} | Total Open Items Audited: {total_items} ({len(issues)} issues, {len(prs)} PRs) | Dependabot Alerts: {alerts_count}")
+        fork_tag = " [FORK - READ-ONLY]" if is_fork else ""
+        print(f"  [*] Repository: {repo_name:<44} | Total Open Items Audited: {total_items} ({len(issues)} issues, {len(prs)} PRs) | Dependabot Alerts: {alerts_count}{fork_tag}")
+
+        # HARD FORK GUARDRAIL: never mutate forked repositories; only sync from upstream
+        if is_fork:
+            print(f"    [🛡️ GUARDRAIL] Skipping mutating actions on forked repository '{repo_name}'. Use --sync-forks to update from upstream.")
+            return {
+                "issues_count": len(issues),
+                "prs_count": len(prs),
+                "alerts_count": alerts_count,
+                "alerts_breakdown": alerts_summary,
+                "closed_prs": [],
+                "failed_prs": [],
+                "unclosed_prs": [(pr["number"], pr.get("title", "")) for pr in prs],
+                "closed_issues": [],
+                "failed_issues": [],
+                "unclosed_issues": [(i["number"], i.get("title", "")) for i in issues],
+                "skipped_fork": True,
+            }
 
         # If there are alerts, print the detailed review and attempt resolution
         if alerts_count > 0:
@@ -835,15 +863,84 @@ class GitHubHelperAgent:
         print(f"[*] Starting scan and fix across {len(repos)} repositories...")
         summaries = {}
         for r in repos:
-            summaries[r["name"]] = self.process_repository(r["name"])
+            summaries[r["name"]] = self.process_repository(r["name"], is_fork=bool(r.get("fork", False)))
         self.print_execution_summary(summaries)
         return summaries
 
-    def sync_forks(self, target_repo=None):
-        """Sync forked repos with updates from their upstream/original repository."""
+    def force_reset_fork_to_upstream(self, repo, default_branch=None):
+        """
+        Discard all divergent local commits on a forked repository's default branch
+        and force-reset it to match the upstream parent repository's HEAD commit.
+        Strictly refuses to run on non-forked repositories.
+        """
+        repo_name = repo.get("name") if isinstance(repo, dict) else str(repo)
+        repo_details = repo if isinstance(repo, dict) and repo.get("parent") else self._api_call(f"/repos/{self.owner}/{repo_name}")
+        if not isinstance(repo_details, dict) or not repo_details.get("fork"):
+            print(f"[-] Refusing force-reset: '{repo_name}' is not a forked repository.")
+            return False
+
+        branch = default_branch or repo_details.get("default_branch", "main")
+        parent = repo_details.get("parent") or {}
+        parent_owner = (parent.get("owner") or {}).get("login")
+        parent_repo = parent.get("name") or repo_name
+        parent_branch = parent.get("default_branch") or branch
+
+        if not parent_owner:
+            print(f"[-] Cannot force-reset fork '{repo_name}': upstream parent metadata unavailable.")
+            return False
+
+        # Fetch upstream parent HEAD SHA
+        ref_data = self._api_call(f"/repos/{parent_owner}/{parent_repo}/git/ref/heads/{parent_branch}")
+        upstream_sha = (ref_data.get("object") or {}).get("sha") if isinstance(ref_data, dict) else None
+        if not upstream_sha:
+            commit_data = self._api_call(f"/repos/{parent_owner}/{parent_repo}/commits/{parent_branch}")
+            upstream_sha = commit_data.get("sha") if isinstance(commit_data, dict) else None
+        if not upstream_sha:
+            print(f"[-] Could not resolve upstream SHA for {parent_owner}/{parent_repo}:{parent_branch}.")
+            return False
+
+        # Check current fork HEAD SHA to avoid unnecessary force-push when already identical
+        fork_ref = self._api_call(f"/repos/{self.owner}/{repo_name}/git/ref/heads/{branch}")
+        fork_sha = (fork_ref.get("object") or {}).get("sha") if isinstance(fork_ref, dict) else None
+        if fork_sha == upstream_sha:
+            print(f"[=] Fork {repo_name}:{branch} already matches upstream {parent_owner}/{parent_repo}:{parent_branch} ({upstream_sha[:7]}).")
+            return True
+
+        if self.dry_run:
+            print(
+                f"[DRY-RUN] Would discard local changes and force-reset fork {self.owner}/{repo_name}:{branch} "
+                f"({(fork_sha or 'unknown')[:7]}) -> upstream {parent_owner}/{parent_repo}:{parent_branch} ({upstream_sha[:7]})"
+            )
+            return True
+
+        patch_res = self._api_call(
+            f"/repos/{self.owner}/{repo_name}/git/refs/heads/{branch}",
+            method="PATCH",
+            data={"sha": upstream_sha, "force": True},
+        )
+        if isinstance(patch_res, dict) and (patch_res.get("object") or {}).get("sha") == upstream_sha:
+            print(
+                f"[+] Discarded local changes and force-reset {self.owner}/{repo_name}:{branch} "
+                f"to upstream {parent_owner}/{parent_repo}:{parent_branch} ({upstream_sha[:7]})."
+            )
+            return True
+
+        err_msg = patch_res.get("message", str(patch_res)) if isinstance(patch_res, dict) else str(patch_res)
+        print(f"[-] Failed to force-reset fork {repo_name}:{branch} to upstream: {err_msg}")
+        return False
+
+    def sync_forks(self, target_repo=None, force_reset=False):
+        """
+        Sync forked repos with updates from their upstream/original repository.
+        When force_reset=True, discards any divergent local commits on the fork and
+        force-resets the default branch to match upstream HEAD.
+        """
         if target_repo:
             repo_data = self._api_call(f"/repos/{self.owner}/{target_repo}")
             if repo_data and isinstance(repo_data, dict):
+                if not repo_data.get("fork", False):
+                    print(f"[-] Repository '{target_repo}' is not a fork. Skipping fork sync.")
+                    return
                 forked_repos = [repo_data]
             else:
                 print(f"[-] Repository {target_repo} not found under {self.owner}.")
@@ -853,7 +950,8 @@ class GitHubHelperAgent:
             forked_repos = [r for r in repos if r.get("fork", False) and not r.get("archived", False)]
 
         total_forks = len(forked_repos)
-        print(f"[*] Found {total_forks} forked repository/repositories to check for upstream sync.")
+        mode_label = " (FORCE RESET: discarding local fork changes)" if force_reset else ""
+        print(f"[*] Found {total_forks} forked repository/repositories to check for upstream sync{mode_label}.")
         is_tty = sys.stdout.isatty()
 
         for idx, r in enumerate(forked_repos, 1):
@@ -865,6 +963,13 @@ class GitHubHelperAgent:
             if is_tty:
                 sys.stdout.write(f"\r\033[K\033[5m[*]\033[0m Checking forked repository ({idx}/{total_forks}): {repo_name}...")
                 sys.stdout.flush()
+
+            if force_reset:
+                if is_tty:
+                    sys.stdout.write("\r\033[K")
+                    sys.stdout.flush()
+                self.force_reset_fork_to_upstream(r, default_branch)
+                continue
 
             if self.dry_run:
                 if is_tty:
@@ -1062,14 +1167,16 @@ class GitHubHelperAgent:
         repos = self.get_recent_repositories(limit=limit)
         summaries = {}
         for r in repos:
-            summaries[r["name"]] = self.process_repository(r["name"])
+            summaries[r["name"]] = self.process_repository(r["name"], is_fork=bool(r.get("fork", False)))
         self.print_execution_summary(summaries)
         return summaries
 
 def main():
-    parser = argparse.ArgumentParser(description="GitHub Helper Agent - Automates PR merges, issue closures, Dependabot alert assessments, fork sync, and repo maintenance.")
+    parser = argparse.ArgumentParser(
+        description="GitHub Helper & Autonomous Issue Actioning Agent - Maintenance, Dependabot alerts, fork sync, LLM issue/PR resolution, branch migration, and Web UI."
+    )
     parser.add_argument("--owner", default=os.environ.get("GITHUB_OWNER", "jsoehner"), help="GitHub repository owner/username")
-    parser.add_argument("--repo", help="Target a specific repository by name")
+    parser.add_argument("--repo", help="Target a specific repository by name (or owner/repo)")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of repositories to process")
     parser.add_argument("--all", action="store_true", help="Run ALL maintenance tasks across all repositories (Dependabot alert assessment & review, PR auto-merges, issue closures, fork sync, stale checks)")
     parser.add_argument("--scan-and-fix-all", action="store_true", help="Scan and fix all issues, Dependabot alerts, and PRs across repositories")
@@ -1077,20 +1184,134 @@ def main():
     parser.add_argument("--severity", help="Filter Dependabot alerts by severity (low, medium, high, critical)")
     parser.add_argument("--ecosystem", help="Filter Dependabot alerts by ecosystem (npm, pip, gomod, cargo, maven, composer, nuget, etc.)")
     parser.add_argument("--sync-forks", action="store_true", help="Sync forked repositories with upstream changes")
+    parser.add_argument("--force-reset-forks", action="store_true", help="Discard local changes on forked repositories and force-reset them to match their upstream source repo")
     parser.add_argument("--check-stale", action="store_true", help="Identify repos inactive for >1 year and ask for confirmation before deletion/archival")
     parser.add_argument("--dry-run", action="store_true", help="Run audit without performing write actions")
+
+    # Unified gh-issue-agent features (Autonomous LLM resolution, batch evaluator, branch migration, Web UI)
+    parser.add_argument("--serve", action="store_true", help="Start the hardened Web UI and REST API dashboard")
+    parser.add_argument("--host", default=os.environ.get("GH_HELPER_HOST", "127.0.0.1"), help="Bind host for --serve (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")), help="Port for --serve (default: 8080)")
+    parser.add_argument("--db-path", default=os.environ.get("GH_HELPER_DB_PATH", os.path.join("data", "runs.db")), help="SQLite database path for run persistence")
+    parser.add_argument("--resolve", metavar="ISSUE_REF", help="Autonomously resolve a single issue/PR via Multi-Agent Pipeline (e.g. '42' with --repo or 'owner/repo/issues/42')")
+    parser.add_argument("--is-pr", action="store_true", help="Treat --resolve target as a Pull Request")
+    parser.add_argument("--base-branch", default="main", help="Base branch for --resolve (default: main)")
+    parser.add_argument("--resolve-batch", action="store_true", help="Sequentially evaluate & resolve all open issues/PRs in --repo (oldest first)")
+    parser.add_argument("--migrate-branch", action="store_true", help="Migrate --repo default branch from 'master' to 'main' (blocked on forks)")
+    parser.add_argument("--llm-provider", default=os.environ.get("LLM_PROVIDER", "openai"), help="LLM provider: openai, gemini, or ollama")
+    parser.add_argument("--llm-base-url", default=None, help="LLM API base URL")
+    parser.add_argument("--llm-api-key", default=None, help="LLM API key (or set GEMINI_API_KEY / GOOGLE_API_KEY / OPENAI_API_KEY / LLM_API_KEY)")
+    parser.add_argument("--llm-model", default=None, help="Primary LLM model name")
+    parser.add_argument("--planner-model", default=None, help="Researcher/Planner model override")
+    parser.add_argument("--worker-model", default=None, help="Worker model override")
+    parser.add_argument("--reviewer-model", default=None, help="Reviewer model override")
+    parser.add_argument("--git-user-name", default="GitHub Helper Agent", help="Git commit author name")
+    parser.add_argument("--git-user-email", default="agent@gh-helper.local", help="Git commit author email")
     args = parser.parse_args()
 
     agent = GitHubHelperAgent(owner=args.owner, dry_run=args.dry_run)
 
-    # Determine which actions to execute
+    def _helper_factory(token=None, owner=None, dry_run=False):
+        return GitHubHelperAgent(token=token or agent.token, owner=owner or agent.owner, dry_run=dry_run)
+
+    # 0. Web UI / Server mode
+    if args.serve:
+        from gh_helper.orchestrator import IssueOrchestrator
+        from gh_helper.run_store import RunStore
+        from gh_helper.web_server import create_server
+
+        store = RunStore(db_path=args.db_path)
+        orchestrator = IssueOrchestrator(store, helper_agent_factory=_helper_factory)
+        server = create_server(args.host, args.port, orchestrator, store, helper_agent_factory=_helper_factory)
+        print(f"[*] GitHub Helper & Issue Actioning Agent Web UI listening on http://{args.host}:{args.port}")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\n[*] Shutting down server...")
+        finally:
+            server.server_close()
+        return
+
+    # Helper to normalize repo slug
+    def _full_repo_slug():
+        if not args.repo:
+            return None
+        return args.repo if "/" in args.repo else f"{args.owner}/{args.repo}"
+
+    issue_agent_mode = bool(args.resolve or args.resolve_batch or args.migrate_branch)
+    if issue_agent_mode:
+        from gh_helper.orchestrator import IssueOrchestrator
+        from gh_helper.run_store import RunStore
+        from gh_helper.web_server import _parse_legacy_issue_ref
+
+        store = RunStore(db_path=args.db_path)
+        orchestrator = IssueOrchestrator(store, helper_agent_factory=_helper_factory)
+        llm_payload = {
+            "llmProvider": args.llm_provider,
+            "llmBaseUrl": args.llm_base_url,
+            "llmApiKey": args.llm_api_key,
+            "llmModel": args.llm_model,
+            "plannerModel": args.planner_model,
+            "workerModel": args.worker_model,
+            "reviewerModel": args.reviewer_model,
+            "gitUserName": args.git_user_name,
+            "gitUserEmail": args.git_user_email,
+        }
+
+        if args.resolve:
+            repo_slug, num, inferred_pr = _parse_legacy_issue_ref(args.resolve, _full_repo_slug())
+            payload = {
+                **llm_payload,
+                "repository": repo_slug,
+                "issueRef": num,
+                "baseBranch": args.base_branch,
+                "isPr": str(args.is_pr or inferred_pr).lower(),
+            }
+            result = orchestrator.resolve_item(payload, github_token=agent.token, dry_run=args.dry_run)
+            for line in result.get("logs", []):
+                print(line)
+            if result.get("status") != "SUCCESS":
+                sys.exit(1)
+
+        if args.resolve_batch:
+            repo_slug = _full_repo_slug()
+            if not repo_slug:
+                print("[-] --repo is required with --resolve-batch")
+                sys.exit(2)
+            results = orchestrator.resolve_batch({**llm_payload, "repository": repo_slug}, github_token=agent.token, dry_run=args.dry_run)
+            for r in results:
+                print(f"[*] Batch {r['type']} #{r['issueRef']} -> {r['status']}")
+                for line in r.get("logs", []):
+                    print(f"    {line}")
+
+        if args.migrate_branch:
+            repo_slug = _full_repo_slug()
+            if not repo_slug:
+                print("[-] --repo is required with --migrate-branch")
+                sys.exit(2)
+            result = orchestrator.migrate_branch(
+                repo_slug,
+                github_token=agent.token,
+                dry_run=args.dry_run,
+                git_user_name=args.git_user_name,
+                git_user_email=args.git_user_email,
+            )
+            for line in result.get("logs", []):
+                print(line)
+            if result.get("status") != "SUCCESS":
+                sys.exit(1)
+
+        if not (args.all or args.scan_and_fix_all or args.sync_forks or args.force_reset_forks or args.check_stale or args.check_alerts):
+            return
+
+    # Determine which maintenance actions to execute
     run_scan = args.scan_and_fix_all
-    run_sync = args.sync_forks
+    run_sync = args.sync_forks or args.force_reset_forks
     run_stale = args.check_stale
     run_alerts = args.check_alerts
 
     # If no specific action flag is provided, or if --all is passed, run ALL maintenance operations by default
-    if not (args.scan_and_fix_all or args.sync_forks or args.check_stale or args.check_alerts) or args.all:
+    if not (args.scan_and_fix_all or args.sync_forks or args.force_reset_forks or args.check_stale or args.check_alerts) or args.all:
         run_scan = True
         run_sync = True
         run_stale = True
@@ -1098,11 +1319,13 @@ def main():
 
     print(f"[*] GitHub Helper Agent initialized for owner: {agent.owner} (Dry Run: {agent.dry_run})")
 
+    target_repo_name = args.repo.split("/")[-1] if args.repo else None
+
     # 1. Scan and Fix PRs, Issues & Dependabot Alerts
     if run_scan:
-        if args.repo:
-            summary = agent.process_repository(args.repo)
-            agent.print_execution_summary({args.repo: summary})
+        if target_repo_name:
+            summary = agent.process_repository(target_repo_name)
+            agent.print_execution_summary({target_repo_name: summary})
         elif args.limit:
             agent.run_all(limit=args.limit)
         else:
@@ -1110,11 +1333,11 @@ def main():
 
     # 2. Standalone Dependabot Alerts Review (if requested without scan-and-fix-all)
     elif run_alerts:
-        agent.check_all_dependabot_alerts(severity=args.severity, ecosystem=args.ecosystem, target_repo=args.repo)
+        agent.check_all_dependabot_alerts(severity=args.severity, ecosystem=args.ecosystem, target_repo=target_repo_name)
 
     # 3. Sync Forked Repositories
     if run_sync:
-        agent.sync_forks(target_repo=args.repo)
+        agent.sync_forks(target_repo=target_repo_name, force_reset=args.force_reset_forks)
 
     # 4. Check for Stale Repositories
     if run_stale:

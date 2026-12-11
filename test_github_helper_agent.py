@@ -23,6 +23,7 @@ class TestGitHubHelperAgent(unittest.TestCase):
     def test_init_headers(self):
         self.assertEqual(self.agent.headers["Authorization"], "token test_token")
         self.assertEqual(self.agent.headers["Accept"], "application/vnd.github.v3+json")
+        self.assertEqual(self.agent.headers["User-Agent"], "gh-helper-agent")
 
     @patch("http.client.HTTPSConnection")
     def test_api_call_success(self, mock_https_conn):
@@ -39,6 +40,8 @@ class TestGitHubHelperAgent(unittest.TestCase):
         mock_https_conn.assert_called_once()
         _, kwargs = mock_https_conn.call_args
         self.assertIsNotNone(kwargs.get("context"))
+        _, req_kwargs = mock_conn.request.call_args
+        self.assertEqual(req_kwargs["headers"]["User-Agent"], "gh-helper-agent")
 
     @patch("http.client.HTTPSConnection")
     def test_api_call_rate_limit_retry(self, mock_https_conn):

@@ -7,3 +7,7 @@ __pycache__/
 
 # Generated BOM artifacts
 oss/
+
+# Runtime SQLite persistence & cloned repo workspaces
+data/
+build/

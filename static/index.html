@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
+    <title>GitHub Helper &amp; Issue Actioning Agent</title>
+    <style>
+        :root {
+            --bg-base: #0f111a;
+            --bg-surface: rgba(22, 28, 45, 0.55);
+            --bg-surface-hover: rgba(30, 41, 59, 0.72);
+            --border-color: rgba(255, 255, 255, 0.08);
+            --border-hover: rgba(255, 255, 255, 0.16);
+            --color-primary: #3b82f6;
+            --color-primary-hover: #60a5fa;
+            --color-success: #10b981;
+            --color-error: #ef4444;
+            --color-warning: #f59e0b;
+            --color-fork: #a855f7;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --text-inverse: #0f111a;
+            color-scheme: dark;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-base);
+            background-image:
+                radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.12) 0px, transparent 50%),
+                radial-gradient(at 100% 100%, rgba(16, 185, 129, 0.06) 0px, transparent 50%);
+            background-attachment: fixed;
+            color: var(--text-main);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        header {
+            padding: 0.85rem 1.5rem;
+            height: 64px;
+            border-bottom: 1px solid var(--border-color);
+            background: rgba(15, 17, 26, 0.65);
+            backdrop-filter: blur(10px);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+        }
+        .logo-container { display: flex; align-items: center; gap: 0.75rem; }
+        .logo-icon {
+            width: 2.1rem; height: 2.1rem;
+            background: linear-gradient(135deg, var(--color-primary), var(--color-success));
+            border-radius: 0.5rem;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 800; font-size: 1rem; color: var(--text-inverse);
+        }
+        .logo-text { font-size: 1.2rem; font-weight: 700; letter-spacing: -0.02em; }
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 270px 1fr;
+            gap: 1rem;
+            padding: 1rem;
+            max-width: 1680px;
+            width: 100%;
+            margin: 0 auto;
+            height: calc(100vh - 64px);
+            min-height: 0;
+        }
+        .sidebar { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+        .card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 0.85rem;
+            padding: 0.9rem;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+            min-height: 0;
+        }
+        .card-title {
+            font-size: 0.95rem; font-weight: 600;
+            margin-bottom: 0.55rem; padding-bottom: 0.35rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .input-group { margin-bottom: 0.5rem; display: flex; flex-direction: column; gap: 0.2rem; }
+        .input-group label { font-size: 0.78rem; color: var(--text-muted); font-weight: 500; }
+        input, select {
+            background: rgba(0, 0, 0, 0.28);
+            border: 1px solid var(--border-color);
+            border-radius: 0.45rem;
+            padding: 0.4rem 0.6rem;
+            color: var(--text-main);
+            font-size: 0.84rem;
+            width: 100%;
+            outline: none;
+        }
+        input:focus, select:focus { border-color: var(--color-primary); }
+        .btn {
+            background: var(--color-primary); color: var(--text-main);
+            border: none; border-radius: 0.45rem;
+            padding: 0.48rem 0.85rem; font-weight: 600; font-size: 0.84rem;
+            cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+            transition: background 0.15s, opacity 0.15s;
+        }
+        .btn:hover:not(:disabled) { background: var(--color-primary-hover); }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .btn-success { background: var(--color-success); color: var(--text-inverse); }
+        .btn-success:hover:not(:disabled) { background: #34d399; }
+        .btn-warning { background: var(--color-warning); color: var(--text-inverse); }
+        .btn-warning:hover:not(:disabled) { background: #fbbf24; }
+        .btn-purple { background: var(--color-fork); color: #fff; }
+        .btn-purple:hover:not(:disabled) { background: #c084fc; }
+        .btn-secondary { background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border-color); }
+        .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+        .btn-danger { background: var(--color-error); color: #fff; }
+        .list-container {
+            flex: 1; min-height: 0; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 0.4rem; padding-right: 0.2rem;
+        }
+        .list-item {
+            padding: 0.48rem 0.65rem; border-radius: 0.45rem;
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            cursor: pointer; flex-shrink: 0;
+        }
+        .list-item:hover { background: var(--bg-surface-hover); }
+        .list-item.selected { background: rgba(59, 130, 246, 0.18); border-color: var(--color-primary); }
+        .list-item-title {
+            font-size: 0.85rem; font-weight: 600;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .list-item-sub {
+            font-size: 0.72rem; color: var(--text-muted);
+            display: flex; justify-content: space-between; align-items: center; margin-top: 0.15rem;
+        }
+        .workspace { display: flex; flex-direction: column; gap: 0.85rem; height: 100%; min-height: 0; overflow: hidden; }
+        .workspace-grid {
+            display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+            gap: 0.85rem; flex: 1; min-height: 0; overflow: hidden;
+        }
+        .col-stack { display: flex; flex-direction: column; gap: 0.85rem; height: 100%; overflow-y: auto; min-height: 0; }
+        .badge {
+            font-size: 0.68rem; padding: 0.14rem 0.45rem; border-radius: 9999px;
+            font-weight: 700; text-transform: uppercase;
+        }
+        .badge-issue { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+        .badge-pr { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+        .badge-fork { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+        .badge-alert { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+        .badge-running { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+        .badge-success { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+        .badge-failed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+        .fork-banner {
+            display: none;
+            background: rgba(168, 85, 247, 0.16);
+            border: 1px solid rgba(168, 85, 247, 0.45);
+            border-radius: 0.55rem;
+            padding: 0.55rem 0.75rem;
+            font-size: 0.8rem;
+            color: #e9d5ff;
+        }
+        .terminal-panel { height: 270px; flex-shrink: 0; display: flex; flex-direction: column; }
+        .run-tabs { display: flex; gap: 0.4rem; overflow-x: auto; padding-bottom: 0.4rem; margin-bottom: 0.4rem; }
+        .run-tab {
+            padding: 0.25rem 0.6rem; border-radius: 0.4rem; font-size: 0.76rem;
+            background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border-color);
+            cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 0.35rem;
+        }
+        .run-tab.active { border-color: var(--color-primary); background: rgba(59, 130, 246, 0.2); }
+        .terminal-body {
+            flex: 1; overflow-y: auto; background: rgba(5, 8, 15, 0.85);
+            border: 1px solid var(--border-color); border-radius: 0.5rem;
+            padding: 0.65rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: #cbd5e1;
+        }
+        .empty-state { text-align: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.2rem 0.5rem; }
+        @media (max-width: 1100px) {
+            main { grid-template-columns: 1fr; height: auto; overflow-y: auto; }
+            .workspace-grid { grid-template-columns: 1fr; overflow: visible; }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <div class="logo-container">
+        <div class="logo-icon">GH</div>
+        <div class="logo-text">GitHub Helper &amp; Issue Actioning Agent</div>
+    </div>
+    <div style="display:flex; align-items:center; gap:0.75rem;">
+        <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.8rem; color:var(--text-muted); cursor:pointer;">
+            <input type="checkbox" id="dry-run-toggle" style="width:auto;"> Dry-Run
+        </label>
+        <input type="password" id="github-token" placeholder="GitHub Token (optional if env set)" style="width:230px;" onchange="fetchRepos()">
+        <span id="connection-status" style="font-size:0.8rem; color:var(--text-muted);">Ready</span>
+        <button class="btn btn-secondary" onclick="fetchRepos()">Refresh</button>
+    </div>
+</header>
+
+<main>
+    <div class="sidebar">
+        <div class="card" style="height:100%;">
+            <div class="card-title">
+                <span>Repositories</span>
+                <span id="repo-count" class="badge badge-issue">0</span>
+            </div>
+            <div class="input-group">
+                <select id="repo-filter" onchange="renderRepos()">
+                    <option value="active" selected>With Issues/PRs/Alerts</option>
+                    <option value="no-forks">All Repos (No Forks)</option>
+                    <option value="forks">Forked Repos Only</option>
+                    <option value="all">All Repositories</option>
+                </select>
+                <select id="repo-sort" onchange="renderRepos()">
+                    <option value="priority" selected>Sort: &gt;1 Issue/Alert/Finding First</option>
+                    <option value="updated">Sort: Recently Updated</option>
+                    <option value="name-asc">Sort: Name (A → Z)</option>
+                    <option value="name-desc">Sort: Name (Z → A)</option>
+                    <option value="issues">Sort: Most Open Issues/Alerts</option>
+                </select>
+                <input type="text" id="repo-search" placeholder="Search repositories..." oninput="renderRepos()">
+            </div>
+            <div class="list-container" id="repo-list"></div>
+        </div>
+    </div>
+
+    <div class="workspace">
+        <div id="fork-banner" class="fork-banner">
+            <strong>Fork Guardrail Active:</strong> This repository is a fork. Direct edits, PR merges, and branch migrations are blocked. Only upstream sync is permitted.
+        </div>
+
+        <div class="workspace-grid">
+            <!-- Column 1: Issues, PRs & Dependabot Alerts -->
+            <div class="col-stack">
+                <div class="card">
+                    <div class="card-title"><span>Issues</span><span id="issues-count" class="badge badge-issue">0</span></div>
+                    <div id="issues-list" class="list-container" style="max-height:135px;">
+                        <div class="empty-state">Select a repository to view issues.</div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-title"><span>Pull Requests</span><span id="prs-count" class="badge badge-pr">0</span></div>
+                    <div id="prs-list" class="list-container" style="max-height:135px;">
+                        <div class="empty-state">Select a repository to view PRs.</div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-title"><span>Dependabot Alerts</span><span id="alerts-count" class="badge badge-alert">0</span></div>
+                    <div id="alerts-list" class="list-container" style="max-height:135px;">
+                        <div class="empty-state">Select a repository to view security alerts.</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Column 2: Model Configuration -->
+            <div class="col-stack">
+                <div class="card">
+                    <div class="card-title"><span>LLM Model Configuration</span></div>
+                    <div class="input-group" style="flex-direction:row; align-items:center; gap:0.4rem;">
+                        <input type="checkbox" id="unified-model" checked onchange="toggleUnified()" style="width:auto;">
+                        <label for="unified-model" style="margin:0; cursor:pointer;">Use same model for all roles</label>
+                    </div>
+                    <div class="input-group" id="role-group" style="display:none;">
+                        <label>Role</label>
+                        <select id="role-select" onchange="loadRoleToForm()">
+                            <option value="primary">Primary / Reviewer</option>
+                            <option value="planner">Researcher / Planner</option>
+                            <option value="worker">Worker</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label>Provider</label>
+                        <select id="llm-provider" onchange="onProviderChange()">
+                            <option value="openai">OpenAI / Compatible</option>
+                            <option value="gemini">Google Gemini</option>
+                            <option value="ollama">Ollama</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label>Base URL</label>
+                        <input type="text" id="llm-base-url" onchange="fetchModels()">
+                    </div>
+                    <div class="input-group" id="api-key-group">
+                        <label>API Key (optional if set on server)</label>
+                        <input type="password" id="llm-api-key" placeholder="Uses server env if blank" onchange="fetchModels()">
+                    </div>
+                    <div class="input-group">
+                        <label>Model</label>
+                        <select id="llm-model"></select>
+                    </div>
+                    <button class="btn btn-secondary" style="width:100%;" onclick="saveRoleConfig()">Save Model Config</button>
+                </div>
+
+                <div class="card">
+                    <div class="card-title"><span>Git Identity</span></div>
+                    <div class="input-group">
+                        <label>Git Name</label>
+                        <input type="text" id="git-name" value="GitHub Helper Agent">
+                    </div>
+                    <div class="input-group">
+                        <label>Git Email</label>
+                        <input type="text" id="git-email" value="agent@gh-helper.local">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Column 3: Autonomous Resolution & Helper Maintenance Actions -->
+            <div class="col-stack">
+                <div class="card">
+                    <div class="card-title"><span>Autonomous Resolution</span></div>
+                    <div class="input-group">
+                        <label>Base Branch</label>
+                        <input type="text" id="base-branch" value="main">
+                    </div>
+                    <button id="btn-resolve" class="btn btn-success" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchResolve()">
+                        Resolve Selected Issue / PR (Multi-Agent)
+                    </button>
+                    <button id="btn-batch" class="btn" style="width:100%;" disabled onclick="launchBatch()">
+                        Batch Resolve Repo (Oldest First)
+                    </button>
+                </div>
+
+                <div class="card">
+                    <div class="card-title"><span>Maintenance &amp; Fork Governance</span></div>
+                    <button id="btn-scan-repo" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('scan-repo')">
+                        Scan &amp; Fix Selected Repo
+                    </button>
+                    <button id="btn-sync-fork" class="btn btn-purple" style="width:100%; margin-bottom:0.45rem;" onclick="launchSyncForks(false)">
+                        Sync Fork(s) from Upstream
+                    </button>
+                    <button id="btn-force-sync-fork" class="btn btn-danger" style="width:100%; margin-bottom:0.45rem;" onclick="launchSyncForks(true)">
+                        Force-Reset Fork(s) to Upstream (Discard Local)
+                    </button>
+                    <button id="btn-migrate" class="btn btn-warning" style="width:100%;" disabled onclick="launchMigrateBranch()">
+                        Migrate master -&gt; main
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Real-time Execution Terminal -->
+        <div class="card terminal-panel">
+            <div class="card-title">
+                <span>Real-Time Agent Execution Terminal</span>
+                <button class="btn btn-danger" style="padding:0.25rem 0.6rem; font-size:0.75rem;" onclick="clearRuns()">Clear History</button>
+            </div>
+            <div class="run-tabs" id="run-tabs"></div>
+            <div class="terminal-body" id="terminal-logs">Agent terminal ready. Select a repository and launch a task.</div>
+        </div>
+    </div>
+</main>
+
+<script>
+    let allRepos = [];
+    let selectedRepo = null;
+    let selectedItem = null;
+    let activeRunId = null;
+    let runsCache = [];
+    let serverConfig = {
+        defaultOllamaUrl: "http://localhost:11434",
+        defaultGeminiUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+        defaultOpenAiUrl: "https://api.openai.com/v1",
+        fallbackModel: "qwen3:14B",
+    };
+    const roleConfigs = {
+        primary: { provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "", model: "gpt-4o" },
+        planner: { provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "", model: "gpt-4o" },
+        worker:  { provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "", model: "gpt-4o" },
+    };
+
+    function escapeHtml(str) {
+        return String(str ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function authHeaders(extra = {}) {
+        const token = document.getElementById("github-token").value.trim();
+        const hdrs = { ...extra };
+        if (token) hdrs["X-GitHub-Token"] = token;
+        return hdrs;
+    }
+
+    function isDryRun() {
+        return document.getElementById("dry-run-toggle").checked;
+    }
+
+    window.addEventListener("DOMContentLoaded", async () => {
+        try {
+            const res = await fetch("/api/config");
+            if (res.ok) {
+                serverConfig = await res.json();
+                roleConfigs.primary.baseUrl = serverConfig.defaultOpenAiUrl;
+                roleConfigs.planner.baseUrl = serverConfig.defaultOpenAiUrl;
+                roleConfigs.worker.baseUrl = serverConfig.defaultOpenAiUrl;
+                if (serverConfig.defaultModel) {
+                    roleConfigs.primary.model = serverConfig.defaultModel;
+                    roleConfigs.planner.model = serverConfig.defaultModel;
+                    roleConfigs.worker.model = serverConfig.defaultModel;
+                }
+            }
+        } catch (e) { console.warn("Config fetch failed", e); }
+
+        loadRoleToForm();
+        await fetchRepos();
+        await pollRuns();
+        setInterval(pollRuns, 3000);
+    });
+
+    async function fetchRepos() {
+        const statusEl = document.getElementById("connection-status");
+        statusEl.textContent = "Loading repos...";
+        try {
+            const res = await fetch("/api/repos", { headers: authHeaders() });
+            if (!res.ok) {
+                statusEl.textContent = "Auth required";
+                return;
+            }
+            allRepos = await res.json();
+            statusEl.textContent = `Connected (${allRepos.length} repos)`;
+            renderRepos();
+        } catch (e) {
+            statusEl.textContent = "Connection error";
+        }
+    }
+
+    function repoTotalFindings(r) {
+        if (typeof r.total_findings_count === "number") return r.total_findings_count;
+        return (r.open_issues_count || 0) + (r.dependabot_alerts_count || 0) + (r.security_findings_count || 0);
+    }
+
+    function renderRepos() {
+        const filter = document.getElementById("repo-filter").value;
+        const sortBy = document.getElementById("repo-sort").value;
+        const search = document.getElementById("repo-search").value.toLowerCase();
+        const filtered = allRepos.filter(r => {
+            if (filter === "active" && repoTotalFindings(r) === 0) return false;
+            if (filter === "no-forks" && r.fork) return false;
+            if (filter === "forks" && !r.fork) return false;
+            if (search && !r.full_name.toLowerCase().includes(search)) return false;
+            return true;
+        });
+        filtered.sort((a, b) => {
+            const totalA = repoTotalFindings(a);
+            const totalB = repoTotalFindings(b);
+            if (sortBy === "priority") {
+                const highA = totalA > 1 ? 1 : 0;
+                const highB = totalB > 1 ? 1 : 0;
+                if (highA !== highB) return highB - highA;
+                if (totalA !== totalB) return totalB - totalA;
+                return new Date(b.updated_at || 0) - new Date(a.updated_at || 0);
+            }
+            if (sortBy === "name-asc") return (a.name || "").localeCompare(b.name || "");
+            if (sortBy === "name-desc") return (b.name || "").localeCompare(a.name || "");
+            if (sortBy === "issues") return totalB - totalA;
+            return new Date(b.updated_at || 0) - new Date(a.updated_at || 0);
+        });
+        document.getElementById("repo-count").textContent = filtered.length;
+        const container = document.getElementById("repo-list");
+        container.innerHTML = "";
+        filtered.forEach(r => {
+            const div = document.createElement("div");
+            div.className = "list-item" + (selectedRepo && selectedRepo.full_name === r.full_name ? " selected" : "");
+            const forkTag = r.fork ? `<span class="badge badge-fork">FORK</span>` : "";
+            const alertsTotal = (r.dependabot_alerts_count || 0) + (r.security_findings_count || 0);
+            const alertTag = alertsTotal > 0 ? `<span class="badge badge-alert">${alertsTotal} alert${alertsTotal === 1 ? "" : "s"}</span>` : "";
+            div.innerHTML = `
+                <div class="list-item-title">${escapeHtml(r.name)}</div>
+                <div class="list-item-sub">
+                    <span>${escapeHtml(r.default_branch || "main")} · ${r.open_issues_count || 0} open</span>
+                    <span style="display:flex; gap:0.25rem;">${alertTag}${forkTag}</span>
+                </div>`;
+            div.onclick = () => selectRepo(r);
+            container.appendChild(div);
+        });
+    }
+
+    async function selectRepo(repo) {
+        selectedRepo = repo;
+        selectedItem = null;
+        document.getElementById("base-branch").value = repo.default_branch || "main";
+        document.getElementById("fork-banner").style.display = repo.fork ? "block" : "none";
+        updateActionButtons();
+        renderRepos();
+
+        const [owner, name] = repo.full_name.split("/");
+        try {
+            const res = await fetch(`/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues`, { headers: authHeaders() });
+            const items = res.ok ? await res.json() : [];
+            const issues = items.filter(i => !i.is_pull_request);
+            const prs = items.filter(i => i.is_pull_request);
+            renderItemList("issues-list", "issues-count", issues, false);
+            renderItemList("prs-list", "prs-count", prs, true);
+        } catch (e) { console.error(e); }
+
+        try {
+            const aRes = await fetch(`/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/alerts`, { headers: authHeaders() });
+            const summary = aRes.ok ? await aRes.json() : { total: 0, alerts: [] };
+            document.getElementById("alerts-count").textContent = summary.total || 0;
+            const list = document.getElementById("alerts-list");
+            list.innerHTML = "";
+            if (!summary.alerts || summary.alerts.length === 0) {
+                list.innerHTML = `<div class="empty-state">No open Dependabot alerts.</div>`;
+            } else {
+                summary.alerts.forEach(a => {
+                    const div = document.createElement("div");
+                    div.className = "list-item";
+                    div.innerHTML = `
+                        <div class="list-item-title">#${escapeHtml(a.number)} ${escapeHtml(a.package_name)} (${escapeHtml(a.severity)})</div>
+                        <div class="list-item-sub"><span>${escapeHtml(a.strategy)}</span><span>${escapeHtml(a.target_version)}</span></div>`;
+                    list.appendChild(div);
+                });
+            }
+        } catch (e) { console.error(e); }
+    }
+
+    function renderItemList(containerId, badgeId, items, isPr) {
+        document.getElementById(badgeId).textContent = items.length;
+        const container = document.getElementById(containerId);
+        container.innerHTML = "";
+        if (!items.length) {
+            container.innerHTML = `<div class="empty-state">No open ${isPr ? "pull requests" : "issues"}.</div>`;
+            return;
+        }
+        items.forEach(item => {
+            const div = document.createElement("div");
+            div.className = "list-item" + (selectedItem && selectedItem.number === item.number ? " selected" : "");
+            div.innerHTML = `
+                <div class="list-item-title">#${escapeHtml(item.number)} ${escapeHtml(item.title)}</div>
+                <div class="list-item-sub"><span>by ${escapeHtml(item.user?.login || "unknown")}</span></div>`;
+            div.onclick = () => {
+                selectedItem = { ...item, isPr };
+                updateActionButtons();
+                document.querySelectorAll("#issues-list .list-item, #prs-list .list-item").forEach(el => el.classList.remove("selected"));
+                div.classList.add("selected");
+            };
+            container.appendChild(div);
+        });
+    }
+
+    function updateActionButtons() {
+        const hasRepo = !!selectedRepo;
+        const isFork = !!(selectedRepo && selectedRepo.fork);
+        document.getElementById("btn-resolve").disabled = !hasRepo || !selectedItem || isFork;
+        document.getElementById("btn-batch").disabled = !hasRepo || isFork;
+        document.getElementById("btn-migrate").disabled = !hasRepo || isFork;
+        document.getElementById("btn-scan-repo").disabled = !hasRepo;
+    }
+
+    function toggleUnified() {
+        const unified = document.getElementById("unified-model").checked;
+        document.getElementById("role-group").style.display = unified ? "none" : "flex";
+        loadRoleToForm();
+    }
+
+    function activeRoleKey() {
+        return document.getElementById("unified-model").checked ? "primary" : document.getElementById("role-select").value;
+    }
+
+    function loadRoleToForm() {
+        const cfg = roleConfigs[activeRoleKey()];
+        document.getElementById("llm-provider").value = cfg.provider;
+        document.getElementById("llm-base-url").value = cfg.baseUrl;
+        document.getElementById("llm-api-key").value = cfg.apiKey;
+        document.getElementById("api-key-group").style.display = cfg.provider === "ollama" ? "none" : "flex";
+        fetchModels(cfg.model);
+    }
+
+    function onProviderChange() {
+        const provider = document.getElementById("llm-provider").value;
+        if (provider === "ollama") {
+            document.getElementById("llm-base-url").value = serverConfig.defaultOllamaUrl;
+        } else if (provider === "gemini") {
+            document.getElementById("llm-base-url").value = serverConfig.defaultGeminiUrl || "https://generativelanguage.googleapis.com/v1beta/openai";
+        } else {
+            document.getElementById("llm-base-url").value = serverConfig.defaultOpenAiUrl;
+        }
+        document.getElementById("api-key-group").style.display = provider === "ollama" ? "none" : "flex";
+        fetchModels();
+    }
+
+    async function fetchModels(preferredModel) {
+        const provider = document.getElementById("llm-provider").value;
+        const baseUrl = document.getElementById("llm-base-url").value;
+        const apiKey = document.getElementById("llm-api-key").value;
+        const select = document.getElementById("llm-model");
+        select.innerHTML = `<option value="">Loading...</option>`;
+        try {
+            const params = new URLSearchParams({ provider, baseUrl, apiKey });
+            const res = await fetch(`/api/models?${params.toString()}`);
+            const models = res.ok ? await res.json() : [];
+            select.innerHTML = "";
+            models.forEach(m => {
+                const opt = document.createElement("option");
+                opt.value = m.name;
+                opt.textContent = `${m.name} (${m.status})`;
+                select.appendChild(opt);
+            });
+            if (preferredModel && [...select.options].some(o => o.value === preferredModel)) {
+                select.value = preferredModel;
+            }
+        } catch (e) {
+            select.innerHTML = `<option value="gpt-4o">gpt-4o (Fallback)</option>`;
+        }
+    }
+
+    function saveRoleConfig() {
+        const updated = {
+            provider: document.getElementById("llm-provider").value,
+            baseUrl: document.getElementById("llm-base-url").value,
+            apiKey: document.getElementById("llm-api-key").value,
+            model: document.getElementById("llm-model").value,
+        };
+        if (document.getElementById("unified-model").checked) {
+            roleConfigs.primary = { ...updated };
+            roleConfigs.planner = { ...updated };
+            roleConfigs.worker = { ...updated };
+        } else {
+            roleConfigs[activeRoleKey()] = { ...updated };
+        }
+    }
+
+    function llmPayload() {
+        saveRoleConfig();
+        return {
+            llmProvider: roleConfigs.primary.provider,
+            llmBaseUrl: roleConfigs.primary.baseUrl,
+            llmApiKey: roleConfigs.primary.apiKey,
+            llmModel: roleConfigs.primary.model,
+            plannerProvider: roleConfigs.planner.provider,
+            plannerBaseUrl: roleConfigs.planner.baseUrl,
+            plannerApiKey: roleConfigs.planner.apiKey,
+            plannerModel: roleConfigs.planner.model,
+            workerProvider: roleConfigs.worker.provider,
+            workerBaseUrl: roleConfigs.worker.baseUrl,
+            workerApiKey: roleConfigs.worker.apiKey,
+            workerModel: roleConfigs.worker.model,
+            reviewerModel: roleConfigs.primary.model,
+            gitUserName: document.getElementById("git-name").value.trim(),
+            gitUserEmail: document.getElementById("git-email").value.trim(),
+            dryRun: String(isDryRun()),
+        };
+    }
+
+    async function postAction(endpoint, body) {
+        const res = await fetch(endpoint, {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (data.runId) activeRunId = data.runId;
+        await pollRuns();
+    }
+
+    async function launchResolve() {
+        if (!selectedRepo || !selectedItem) return;
+        await postAction("/api/resolve", {
+            ...llmPayload(),
+            repository: selectedRepo.full_name,
+            issueRef: String(selectedItem.number),
+            isPr: String(!!selectedItem.isPr),
+            baseBranch: document.getElementById("base-branch").value.trim() || "main",
+        });
+    }
+
+    async function launchBatch() {
+        if (!selectedRepo) return;
+        await postAction("/api/resolve-batch", {
+            ...llmPayload(),
+            repository: selectedRepo.full_name,
+        });
+    }
+
+    async function launchMigrateBranch() {
+        if (!selectedRepo) return;
+        await postAction("/api/migrate-branch", {
+            repository: selectedRepo.full_name,
+            gitUserName: document.getElementById("git-name").value.trim(),
+            gitUserEmail: document.getElementById("git-email").value.trim(),
+            dryRun: String(isDryRun()),
+        });
+    }
+
+    async function launchSyncForks(forceReset = false) {
+        const targetLabel = (selectedRepo && selectedRepo.fork) ? selectedRepo.full_name : "ALL forked repositories";
+        if (forceReset && !confirm(`Discard all local divergent commits on ${targetLabel} and force-reset to upstream?`)) {
+            return;
+        }
+        await postAction("/api/sync-forks", {
+            repository: selectedRepo && selectedRepo.fork ? selectedRepo.full_name : null,
+            forceReset: String(!!forceReset),
+            dryRun: String(isDryRun()),
+        });
+    }
+
+    async function launchHelperTask(task) {
+        if (!selectedRepo) return;
+        await postAction(`/api/${task}`, {
+            repository: selectedRepo.full_name,
+            dryRun: String(isDryRun()),
+        });
+    }
+
+    async function pollRuns() {
+        try {
+            const res = await fetch("/api/runs");
+            if (!res.ok) return;
+            runsCache = await res.json();
+            renderRunTabs();
+            if (!activeRunId && runsCache.length > 0) activeRunId = runsCache[0].id;
+            renderActiveRunLogs();
+        } catch (e) {}
+    }
+
+    function renderRunTabs() {
+        const container = document.getElementById("run-tabs");
+        container.innerHTML = "";
+        runsCache.forEach(run => {
+            const tab = document.createElement("div");
+            tab.className = "run-tab" + (run.id === activeRunId ? " active" : "");
+            const badgeClass = run.status === "SUCCESS" ? "badge-success" : run.status === "FAILED" ? "badge-failed" : "badge-running";
+            tab.innerHTML = `<span>${escapeHtml(run.type)} ${escapeHtml(run.issueRef)} (${escapeHtml(run.repository)})</span><span class="badge ${badgeClass}">${escapeHtml(run.status)}</span>`;
+            tab.onclick = () => { activeRunId = run.id; renderRunTabs(); renderActiveRunLogs(); };
+            container.appendChild(tab);
+        });
+    }
+
+    function renderActiveRunLogs() {
+        const box = document.getElementById("terminal-logs");
+        const run = runsCache.find(r => r.id === activeRunId);
+        if (!run) {
+            box.textContent = "Agent terminal ready. Select a repository and launch a task.";
+            return;
+        }
+        const lines = [...(run.logs || [])];
+        if (run.error) lines.push(`\n[ERROR] ${run.error}`);
+        box.textContent = lines.join("\n") || "Waiting for output...";
+        box.scrollTop = box.scrollHeight;
+    }
+
+    async function clearRuns() {
+        await fetch("/api/runs", { method: "DELETE" });
+        activeRunId = null;
+        runsCache = [];
+        renderRunTabs();
+        renderActiveRunLogs();
+    }
+</script>
+</body>
+</html>
