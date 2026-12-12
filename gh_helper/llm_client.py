@@ -172,15 +172,20 @@ def discover_models(provider, base_url, api_key=None):
                 result.append({"name": model_id, "status": "Available"})
         if result:
             if provider_norm == "gemini":
-                result.sort(key=lambda x: (0 if "gemini-3" in x["name"] else (1 if "flash" in x["name"] else 2), x["name"]))
+                result.sort(
+                    key=lambda x: (
+                        0 if x["name"] == "gemini-3-flash-preview" else (1 if "gemini-3" in x["name"] else (2 if "flash" in x["name"] else 3)),
+                        x["name"],
+                    )
+                )
             return result
     except Exception:
         pass
     if provider_norm == "gemini":
         return [
+            {"name": "gemini-3-flash-preview", "status": "Offline Fallback"},
             {"name": "gemini-3.8-flash", "status": "Offline Fallback"},
             {"name": "gemini-3.1-pro-preview", "status": "Offline Fallback"},
-            {"name": "gemini-3-flash-preview", "status": "Offline Fallback"},
         ]
     return [
         {"name": "gpt-4o", "status": "Offline Fallback"},
@@ -206,7 +211,7 @@ class LLMClient:
             if self.provider == "ollama":
                 model = "qwen3:14B"
             elif self.provider == "gemini":
-                model = "gemini-3.8-flash"
+                model = "gemini-3-flash-preview"
             else:
                 model = "gpt-4o"
         self.model = model

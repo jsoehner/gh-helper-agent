@@ -242,9 +242,9 @@ class TestLLMClient(unittest.TestCase):
     @patch("gh_helper.llm_client._http_json_request")
     def test_gemini_provider_defaults_discovery_and_chat(self, mock_req):
         fake_gem = "AIza" + "SyTestKey1234567890123456"
-        mock_req.return_value = {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/gemini-2.5-flash"}, {"id": "models/text-embedding-004"}]}
+        mock_req.return_value = {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/gemini-3-flash-preview"}, {"id": "models/text-embedding-004"}]}
         models = discover_models("gemini", "", api_key=fake_gem)
-        self.assertEqual([m["name"] for m in models], ["gemini-3.8-flash", "gemini-2.5-flash"])
+        self.assertEqual([m["name"] for m in models], ["gemini-3-flash-preview", "gemini-3.8-flash"])
 
         mock_req.side_effect = [
             {
@@ -267,7 +267,7 @@ class TestLLMClient(unittest.TestCase):
         ]
         client = LLMClient("gemini", None, None, api_key=fake_gem)
         self.assertEqual(client.base_url, DEFAULT_GEMINI_BASE_URL)
-        self.assertEqual(client.model, "gemini-3.8-flash")
+        self.assertEqual(client.model, "gemini-3-flash-preview")
         out = client.run_agent_loop("sys", "usr", [], lambda n, a: "version: 2")
         self.assertEqual(out, "Gemini fixed it!")
         # Verify Gemini thought_signature was preserved in the second turn payload
