@@ -169,7 +169,7 @@ class GitHubHelperAgent:
             conn = None
             try:
                 context = ssl.create_default_context()
-                conn = http.client.HTTPSConnection("api.github.com", timeout=30, context=context)  # nosemgrep: httpsconnection-detected, python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+                conn = http.client.HTTPSConnection("api.github.com", timeout=30, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
                 conn.request(method, endpoint, body=payload, headers=headers)
                 resp = conn.getresponse()
                 status = resp.status

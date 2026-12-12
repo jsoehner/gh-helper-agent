@@ -64,7 +64,7 @@ def _http_json_request(url, method="GET", payload=None, headers=None, timeout=DE
     try:
         if parsed.scheme == "https":
             context = ssl.create_default_context()
-            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)  # nosemgrep: httpsconnection-detected, python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
         else:
             conn = http.client.HTTPConnection(host, port, timeout=timeout)
         conn.request(method, path, body=body, headers=req_headers)
@@ -164,8 +164,8 @@ def discover_models(provider, base_url, api_key=None):
     if provider_norm == "gemini":
         return [
             {"name": "gemini-3.8-flash", "status": "Offline Fallback"},
-            {"name": "gemini-2.5-flash", "status": "Offline Fallback"},
-            {"name": "gemini-2.0-flash", "status": "Offline Fallback"},
+            {"name": "gemini-3.1-pro-preview", "status": "Offline Fallback"},
+            {"name": "gemini-3-flash-preview", "status": "Offline Fallback"},
         ]
     return [
         {"name": "gpt-4o", "status": "Offline Fallback"},

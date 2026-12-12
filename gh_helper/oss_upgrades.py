@@ -186,7 +186,7 @@ def _github_get(endpoint, token=None, timeout=15):
     conn = None
     try:
         context = ssl.create_default_context()
-        conn = http.client.HTTPSConnection("api.github.com", timeout=timeout, context=context)  # nosemgrep: httpsconnection-detected, python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+        conn = http.client.HTTPSConnection("api.github.com", timeout=timeout, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
         conn.request("GET", endpoint, headers=headers)
         resp = conn.getresponse()
         raw = resp.read().decode("utf-8", errors="replace")

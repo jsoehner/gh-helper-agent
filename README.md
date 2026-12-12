@@ -86,14 +86,14 @@ python3 github_helper_agent.py --list-models --llm-provider ollama
 python3 github_helper_agent.py --list-models --llm-provider gemini
 
 # Resolve a single issue via Multi-Agent Pipeline (Researcher -> Worker -> Reviewer)
-python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 --llm-provider gemini --llm-model gemini-2.5-pro
+python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 --llm-provider gemini --llm-model gemini-3.8-flash
 
 # Resolve with local Ollama and per-role model overrides
 python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 \
   --llm-provider ollama --planner-model qwen3.6:27b --worker-model gemma4:12b --reviewer-model qwen3:14B
 
 # Autonomously remediate a Code Scanning SAST alert (#7)
-python3 github_helper_agent.py --repo jsoehner/my-app --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-2.5-pro
+python3 github_helper_agent.py --repo jsoehner/my-app --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-3.8-flash
 
 # Sequentially evaluate & resolve all open issues/PRs in a repository (oldest first)
 python3 github_helper_agent.py --repo jsoehner/my-app --resolve-batch --llm-provider openai --llm-model gpt-4o
