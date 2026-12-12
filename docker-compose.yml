@@ -1,0 +1,24 @@
+services:
+  gh-helper-agent:
+    build:
+      context: .
+      target: serve
+    image: ${IMAGE_NAME:-gh-helper-agent:serve}
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - ./build/cloned-repos:/app/build/cloned-repos
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - GH_HELPER_HOST=0.0.0.0
+      - PORT=8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["--serve", "--host", "0.0.0.0", "--port", "8080"]

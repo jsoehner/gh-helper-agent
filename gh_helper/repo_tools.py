@@ -490,6 +490,13 @@ class RepoTools:
             if 200 <= status < 300 and isinstance(pr_res, dict):
                 return f"Pull Request created after workflow remediation: {pr_res.get('html_url', '')}"
 
+        if status == 422 and "already exists" in json.dumps(pr_res).lower():
+            existing, ex_status = self._github_api(
+                f"/repos/{self.owner}/{self.repo}/pulls?state=open&head={quote(f'{self.owner}:{active_branch}')}"
+            )
+            if 200 <= ex_status < 300 and isinstance(existing, list) and existing:
+                return f"Pull Request already exists: {existing[0].get('html_url', '')}"
+
         return f"Failed to create Pull Request (HTTP {status}): {err_msg}"
 
     def merge_pull_request(self, pr_ref, merge_method="squash"):

@@ -688,6 +688,16 @@ class IssueOrchestrator:
                     else:
                         for r in agent.get_all_repositories(verbose=False):
                             assess_repo_oss_upgrades(agent.owner, r["name"], token=github_token or agent.token, verbose=True)
+                elif task_type == "check-stale":
+                    agent.identify_and_manage_stale_repos(interactive=False)
+                elif task_type == "run-all":
+                    if repo_name:
+                        summary = agent.process_repository(repo_name)
+                        agent.print_execution_summary({repo_name: summary})
+                    else:
+                        agent.scan_and_fix_all()
+                    agent.sync_forks(target_repo=repo_name, force_reset=force_reset)
+                    agent.identify_and_manage_stale_repos(interactive=False)
                 else:
                     raise ValueError(f"Unknown helper task: {task_type}")
 

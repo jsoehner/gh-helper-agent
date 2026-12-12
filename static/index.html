@@ -340,14 +340,26 @@
 
                 <div class="card">
                     <div class="card-title"><span>Maintenance &amp; Fork Governance</span></div>
-                    <button id="btn-scan-repo" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('scan-repo')">
+                    <button id="btn-scan-repo" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('scan-repo', true)">
                         Scan &amp; Fix Selected Repo
                     </button>
-                    <button id="btn-audit-sast" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('check-code-scanning')">
+                    <button id="btn-scan-all" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" onclick="launchHelperTask('scan-repo', false)">
+                        Scan &amp; Fix All Repos
+                    </button>
+                    <button id="btn-check-alerts" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" onclick="launchHelperTask('check-alerts', !!selectedRepo)">
+                        Audit Dependabot Alerts
+                    </button>
+                    <button id="btn-audit-sast" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" onclick="launchHelperTask('check-code-scanning', !!selectedRepo)">
                         Explain Code Scanning Defects
                     </button>
-                    <button id="btn-audit-oss" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" disabled onclick="launchHelperTask('check-oss-upgrades')">
+                    <button id="btn-audit-oss" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" onclick="launchHelperTask('check-oss-upgrades', !!selectedRepo)">
                         Analyze OSS Upgrades
+                    </button>
+                    <button id="btn-check-stale" class="btn btn-secondary" style="width:100%; margin-bottom:0.45rem;" onclick="launchHelperTask('check-stale', false)">
+                        Check Stale Repos (&gt;1 yr)
+                    </button>
+                    <button id="btn-run-all" class="btn" style="width:100%; margin-bottom:0.45rem;" onclick="launchHelperTask('run-all', false)">
+                        Run All Maintenance (--all)
                     </button>
                     <button id="btn-sync-fork" class="btn btn-purple" style="width:100%; margin-bottom:0.45rem;" onclick="launchSyncForks(false)">
                         Sync Fork(s) from Upstream
@@ -819,10 +831,10 @@
         });
     }
 
-    async function launchHelperTask(task) {
-        if (!selectedRepo) return;
+    async function launchHelperTask(task, useSelectedRepo = true) {
+        if (useSelectedRepo && !selectedRepo) return;
         await postAction(`/api/${task}`, {
-            repository: selectedRepo.full_name,
+            repository: (useSelectedRepo && selectedRepo) ? selectedRepo.full_name : null,
             dryRun: String(isDryRun()),
         });
     }
@@ -845,10 +857,27 @@
             const tab = document.createElement("div");
             tab.className = "run-tab" + (run.id === activeRunId ? " active" : "");
             const badgeClass = run.status === "SUCCESS" ? "badge-success" : run.status === "FAILED" ? "badge-failed" : "badge-running";
-            tab.innerHTML = `<span>${escapeHtml(run.type)} ${escapeHtml(run.issueRef)} (${escapeHtml(run.repository)})</span><span class="badge ${badgeClass}">${escapeHtml(run.status)}</span>`;
+            const labelSpan = document.createElement("span");
+            labelSpan.textContent = `${run.type} ${run.issueRef} (${run.repository})`;
+            const badgeSpan = document.createElement("span");
+            badgeSpan.className = `badge ${badgeClass}`;
+            badgeSpan.textContent = run.status;
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.title = "Delete run";
+            delBtn.textContent = "×";
+            delBtn.style.cssText = "background:none;border:none;color:var(--text-muted);cursor:pointer;padding:0 0.2rem;font-size:0.9rem;line-height:1;";
+            delBtn.onclick = (e) => { e.stopPropagation(); deleteSingleRun(run.id); };
+            tab.append(labelSpan, badgeSpan, delBtn);
             tab.onclick = () => { activeRunId = run.id; renderRunTabs(); renderActiveRunLogs(); };
             container.appendChild(tab);
         });
+    }
+
+    async function deleteSingleRun(runId) {
+        await fetch(`/api/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+        if (activeRunId === runId) activeRunId = null;
+        await pollRuns();
     }
 
     function renderActiveRunLogs() {

@@ -461,5 +461,86 @@ class TestCodeScanningAndOssUpgrades(unittest.TestCase):
         self.assertIn("./gradlew", info["verification_command"])
 
 
+class TestCliUiParityAndConsolidation(unittest.TestCase):
+    def test_submit_pull_request_returns_existing_pr_url_on_422(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = RepoTools(github_token="tok", owner="jsoehner", repo="demo", repo_root=tmp)
+            tools._repo_metadata_cache["jsoehner/demo"] = {"fork": False}
+            with patch.object(tools, "run_command", side_effect=["M app.py", "main", "", "", "", "", "", ""]):
+                with patch.object(
+                    tools,
+                    "_github_api",
+                    side_effect=[
+                        ({"message": "Validation Failed", "errors": [{"message": "A pull request already exists"}]}, 422),
+                        ([{"html_url": "https://github.com/jsoehner/demo/pull/99"}], 200),
+                    ],
+                ):
+                    msg = tools.submit_pull_request("fix-42", "fix: bug", "Fix #42", "Fixes #42")
+                    self.assertIn("Pull Request already exists: https://github.com/jsoehner/demo/pull/99", msg)
+
+    def test_web_api_check_stale_and_run_all_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(db_path=os.path.join(tmp, "runs.db"))
+            mock_agent = MagicMock()
+            mock_agent.owner = "jsoehner"
+            mock_agent.token = "tok"
+            orch = IssueOrchestrator(store, helper_agent_factory=lambda **kw: mock_agent)
+            server = create_server("127.0.0.1", 0, orch, store, helper_agent_factory=lambda **kw: mock_agent)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            try:
+                for endpoint in ("/api/check-stale", "/api/run-all"):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("POST", endpoint, body=b'{"dryRun":"true"}', headers={"Content-Type": "application/json"})
+                    resp = conn.getresponse()
+                    body = json.loads(resp.read().decode("utf-8"))
+                    conn.close()
+                    self.assertEqual(resp.status, 200, f"{endpoint} failed")
+                    self.assertIn("runId", body)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_cli_run_history_management_commands(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "runs.db")
+            store = RunStore(db_path=db_path)
+            run = store.create_run("42", "ISSUE", "jsoehner/demo")
+            store.append_log(run["id"], "Test log line")
+            store.update_status(run["id"], "SUCCESS")
+
+            script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "github_helper_agent.py")
+            # --list-runs
+            out_list = subprocess.run(
+                [sys.executable, script, "--db-path", db_path, "--list-runs"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            self.assertIn(run["id"], out_list)
+
+            # --show-run
+            out_show = subprocess.run(
+                [sys.executable, script, "--db-path", db_path, "--show-run", run["id"]],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            self.assertIn("Test log line", out_show)
+
+            # --delete-run
+            out_del = subprocess.run(
+                [sys.executable, script, "--db-path", db_path, "--delete-run", run["id"]],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            self.assertIn("Deleted run", out_del)
+            self.assertIsNone(store.get_run(run["id"]))
+
+    def test_ui_includes_full_cli_parity_controls_and_per_run_delete(self):
+        ui_path = Path(__file__).resolve().parent.parent / "static" / "index.html"
+        html = ui_path.read_text(encoding="utf-8")
+        for expected in ("btn-check-alerts", "btn-check-stale", "btn-scan-all", "btn-run-all", "deleteSingleRun"):
+            self.assertIn(expected, html)
+
+
 if __name__ == "__main__":
     unittest.main()

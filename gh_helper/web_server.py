@@ -439,6 +439,26 @@ def create_server(host, port, orchestrator, run_store, helper_agent_factory=None
                     self._send_json(200, {"runId": run_id})
                     return
 
+                if path == "/api/check-stale":
+                    run_id = orchestrator.start_helper_task_async(
+                        "check-stale", repository=None, github_token=token, dry_run=dry_run
+                    )
+                    self._send_json(200, {"runId": run_id})
+                    return
+
+                if path == "/api/run-all":
+                    repository = payload.get("repository")
+                    force_reset = str(payload.get("forceReset", "false")).lower() == "true"
+                    run_id = orchestrator.start_helper_task_async(
+                        "run-all",
+                        repository=repository,
+                        github_token=token,
+                        dry_run=dry_run,
+                        force_reset=force_reset,
+                    )
+                    self._send_json(200, {"runId": run_id})
+                    return
+
                 self._send_json(404, {"error": "Not found."})
             except (SecurityValidationError, ValueError) as exc:
                 self._send_json(400, {"error": str(exc)})

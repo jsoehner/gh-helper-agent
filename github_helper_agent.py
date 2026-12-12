@@ -1099,7 +1099,7 @@ class GitHubHelperAgent:
             err_msg = pr_res.get("message") if isinstance(pr_res, dict) else pr_res
             print(f"[-] Could not create conflict resolution PR for {repo_name}: {err_msg}")
 
-    def identify_and_manage_stale_repos(self, days_inactive=365):
+    def identify_and_manage_stale_repos(self, days_inactive=365, interactive=True):
         """
         Identify all repos that have not been accessed/pushed/updated for more than 1 year (or specified days).
         Ask for user confirmation to archive or delete each stale repo.
@@ -1134,8 +1134,8 @@ class GitHubHelperAgent:
             repo_name = r["name"]
             full_name = r["full_name"]
             print(f"\n[!] Repository '{full_name}' has not been active since {last_active}.")
-            if self.dry_run:
-                print(f"[DRY-RUN] Would prompt for confirmation to Archive (a) or Delete (d) repository {full_name}")
+            if self.dry_run or not interactive or not sys.stdin.isatty():
+                print(f"[DRY-RUN/NON-INTERACTIVE] Stale repo detected: {full_name} (run interactively to Archive or Delete)")
                 continue
 
             action = input(f"Action for repository '{full_name}'? Archive (a), Delete (d), or Skip (s) [Default: a]: ").strip().lower()
@@ -1206,12 +1206,66 @@ def main():
     parser.add_argument("--llm-base-url", default=None, help="LLM API base URL")
     parser.add_argument("--llm-api-key", default=None, help="LLM API key (or set GEMINI_API_KEY / GOOGLE_API_KEY / OPENAI_API_KEY / LLM_API_KEY)")
     parser.add_argument("--llm-model", default=None, help="Primary LLM model name")
+    parser.add_argument("--planner-provider", default=None, help="Researcher/Planner LLM provider override")
+    parser.add_argument("--planner-base-url", default=None, help="Researcher/Planner LLM base URL override")
     parser.add_argument("--planner-model", default=None, help="Researcher/Planner model override")
+    parser.add_argument("--worker-provider", default=None, help="Worker LLM provider override")
+    parser.add_argument("--worker-base-url", default=None, help="Worker LLM base URL override")
     parser.add_argument("--worker-model", default=None, help="Worker model override")
     parser.add_argument("--reviewer-model", default=None, help="Reviewer model override")
     parser.add_argument("--git-user-name", default="GitHub Helper Agent", help="Git commit author name")
     parser.add_argument("--git-user-email", default="agent@gh-helper.local", help="Git commit author email")
+    # CLI parity for Web UI model discovery & run history management
+    parser.add_argument("--list-models", action="store_true", help="Discover available models for --llm-provider and exit")
+    parser.add_argument("--list-runs", action="store_true", help="List persisted agent run history from SQLite and exit")
+    parser.add_argument("--show-run", metavar="RUN_ID", help="Display status and logs for a specific run ID and exit")
+    parser.add_argument("--delete-run", metavar="RUN_ID", help="Delete a specific run ID from SQLite history and exit")
+    parser.add_argument("--clear-runs", action="store_true", help="Clear all persisted run history from SQLite and exit")
     args = parser.parse_args()
+
+    # Fast-path CLI utilities (no GitHub token required for local run store or Ollama model discovery)
+    if args.list_models:
+        from gh_helper.llm_client import discover_models
+        models = discover_models(args.llm_provider, args.llm_base_url or "", args.llm_api_key)
+        for m in models:
+            print(f"  - {m.get('name')} [{m.get('status', 'Available')}]")
+        return
+
+    if args.list_runs or args.show_run or args.delete_run or args.clear_runs:
+        from gh_helper.run_store import RunStore
+        store = RunStore(db_path=args.db_path)
+        if args.clear_runs:
+            store.delete_all_runs()
+            print("[+] Cleared all persisted run history.")
+            return
+        if args.delete_run:
+            if store.delete_run(args.delete_run):
+                print(f"[+] Deleted run {args.delete_run}.")
+            else:
+                print(f"[-] Run not found: {args.delete_run}")
+                sys.exit(1)
+            return
+        if args.show_run:
+            run = store.get_run(args.show_run)
+            if not run:
+                print(f"[-] Run not found: {args.show_run}")
+                sys.exit(1)
+            print(f"Run ID    : {run['id']}")
+            print(f"Type      : {run['type']} | Target: {run['issueRef']} | Repo: {run['repository']}")
+            print(f"Status    : {run['status']}")
+            if run.get("error"):
+                print(f"Error     : {run['error']}")
+            print("--- Logs ---")
+            for line in run.get("logs", []):
+                print(line)
+            return
+        runs = store.list_runs()
+        if not runs:
+            print("[*] No runs recorded.")
+        else:
+            for r in runs:
+                print(f"  {r['id']}  [{r['status']:7s}]  {r['type']:16s}  {r['repository']} ({r['issueRef']})")
+        return
 
     agent = GitHubHelperAgent(owner=args.owner, dry_run=args.dry_run)
 
@@ -1255,7 +1309,11 @@ def main():
             "llmBaseUrl": args.llm_base_url,
             "llmApiKey": args.llm_api_key,
             "llmModel": args.llm_model,
+            "plannerProvider": args.planner_provider,
+            "plannerBaseUrl": args.planner_base_url,
             "plannerModel": args.planner_model,
+            "workerProvider": args.worker_provider,
+            "workerBaseUrl": args.worker_base_url,
             "workerModel": args.worker_model,
             "reviewerModel": args.reviewer_model,
             "gitUserName": args.git_user_name,

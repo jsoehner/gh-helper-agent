@@ -2,31 +2,26 @@
 
 [![Build & Functional Verification](https://img.shields.io/badge/Build%20Verification-VERIFIED%20(2026--11--20)-brightgreen)](docs/BUILD_VERIFICATION.md)
 
-An automated maintenance and remediation agent for GitHub repositories.
-> Last functionally verified on `2026-11-20` by **Jeffs' Automated build and deploy agent** — see [Build & Functional Verification Report](docs/BUILD_VERIFICATION.md).
+An automated, zero-pip-dependency maintenance, security remediation, and autonomous LLM issue/PR resolution agent for GitHub repositories.
 
-`gh-helper-agent` connects to the GitHub REST API to inspect active repositories, review open issues and pull requests, auto-merge valid Dependabot updates, clean up duplicate security scan notifications, and execute fixes.
+`gh-helper-agent` operates with **100% feature parity between its Command Line Interface (CLI) and its built-in Web UI & REST API framework** — run everything headlessly from your terminal or CI/CD pipeline, or launch the integrated glassmorphic dashboard whenever you want visual inspection and live run streaming.
 
-## 🚀 Features
+---
 
-- **Automated Repository Audit**: Analyzes your most active repositories sorted by recent updates.
-- **Hard Fork Guardrail**: Enforced at the code layer—forked repositories are never modified, merged, or branch-migrated directly; they are only updated from upstream via `--sync-forks`.
-- **Autonomous LLM Issue & PR Resolution (Merged from `gh-issue-agent`)**:
-  - **Multi-Agent Pipeline (`--resolve`)**: Least-privilege Researcher → Worker (with `verify_build_and_tests` for Gradle, Maven, npm, Python, Go, Cargo) → Reviewer pipeline with Jaccard duplicate-issue detection and a 15-call tool circuit breaker.
+## 🚀 Core Capabilities
+
+- **100% CLI ↔ Web UI Feature Parity**: Every audit, security scan, fork sync, branch migration, LLM model discovery, run-history inspection, and autonomous Multi-Agent / Batch resolution workflow works identically from the CLI (no browser/UI required) or via the built-in Web UI (`--serve`).
+- **Hard Fork Guardrail**: Enforced at the code layer — forked repositories are never directly modified, merged, or branch-migrated; they may only be updated from upstream via `--sync-forks` or `--force-reset-forks`.
+- **Autonomous LLM Issue & PR Resolution (Consolidated from `gh-issue-agent`)**:
+  - **Multi-Agent Pipeline (`--resolve`)**: Least-privilege Researcher → Worker (`verify_build_and_tests` for Gradle, Maven, npm, Python, Go, Cargo) → Reviewer pipeline with Jaccard duplicate-issue detection and tool-call circuit breaker.
   - **Single-Agent Batch Evaluator (`--resolve-batch`)**: Sequentially evaluates all open issues & PRs oldest-first.
-  - **Ollama, Google Gemini & OpenAI-Compatible Support**: Pure stdlib `http.client` with 45-minute timeout, model discovery (`/api/tags`, `/api/ps`, `/models`), and unified or per-role model selection (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, or `--llm-api-key`).
+  - **Ollama, Google Gemini & OpenAI-Compatible Support**: Pure stdlib `http.client` with 45-minute timeout, model discovery (`--list-models`), and unified or per-role model selection.
+- **Code Scanning Defect Understanding & Remediation (`--check-code-scanning`, `--resolve-code-scanning`)**: Fetches GitHub Code Scanning (Semgrep, CodeQL, Trivy, SpotBugs) alerts, maps CWE IDs to remediation playbooks, and supports autonomous Multi-Agent remediation (blocked on forks).
+- **Universal OSS Upgrade Analysis (`--check-oss-upgrades`)**: Classifies semver jumps (`PATCH`/`MINOR`/`MAJOR`/`PRERELEASE`), breaking-change risk, framework migration notes, and verification commands across Python, Node/TS, Maven, Gradle, Go, Rust, Docker, and GitHub Actions.
+- **Dependabot Alert Assessment & PR Automation (`--check-alerts`, `--scan-and-fix-all`)**: Classifies security advisories into 6 remediation strategies, auto-merges green Dependabot PRs (skipped on forks), deduplicates historical Semgrep issues, and cleans up stale repos (`--check-stale`).
 - **Branch Migration (`--migrate-branch`)**: Renames `master` → `main`, updates GitHub default branch, and deletes remote `master` (blocked on forks).
-- **Hardened Web UI & REST API Dashboard (`--serve`)**: Dark glassmorphic UI with live run terminal, SQLite WAL persistence (`data/runs.db`, no Redis required), defense-in-depth HTTP security headers, XSS escaping, and legacy `/issue/create-pr` compatibility.
-- **Code Scanning Defect Understanding & Remediation (`--check-code-scanning`, `--resolve-code-scanning`)**: Fetches GitHub Code Scanning (Semgrep, CodeQL, Trivy, SpotBugs) alerts, maps CWE IDs to plain-English explanations and concrete remediation playbooks, and supports autonomous Multi-Agent remediation (blocked on forks).
-- **Universal OSS Upgrade Analysis (`--check-oss-upgrades`)**: Analyzes dependency upgrades across Python, Node/TS, Maven, Gradle, Go, Rust, Docker, and GitHub Actions—classifying semver jumps (`PATCH`/`MINOR`/`MAJOR`/`PRERELEASE`), breaking-change risk, framework migration notes (e.g., Spring Boot, Jackson 3, React, Next.js, Pydantic, Actions Node 24), and verification commands.
-- **Dependabot Alert Assessment & Remediation**: Audits open Dependabot security advisories across repositories, classifies them into 6 remediation strategies (`MERGE_DEPENDABOT_PR`, `PATCH_UPGRADE`, `MAJOR_UPGRADE`, `TRANSITIVE_LOCKFILE_UPDATE`, `WORKAROUND_OR_MITIGATION`, `DEV_DEPENDENCY_RISK_ACCEPTANCE`), and outputs ecosystem-tailored CLI commands (`--check-alerts`).
-- **Scan & Fix All Repositories**: Automatically iterates through all repositories to resolve open issues, Dependabot PRs, and security alerts (`--scan-and-fix-all`).
-- **Fork Synchronization**: Syncs forked repositories with merged updates from their original upstream repositories (`--sync-forks`).
-- **Stale Repository Cleanup**: Identifies repositories inactive for >1 year and prompts for confirmation before deletion (`--check-stale`).
-- **Dependabot PR Automation**: Automatically merges approved dependency pull requests using squash merge (skipped on forks).
-- **Security Scan Deduplication**: Identifies automated scanner notifications (e.g., Semgrep findings) and deduplicates older historical issues while keeping the latest active issue open.
-- **Notification Cleanup**: Automatically closes resolved dependency notification issues.
-- **Dry-Run Support**: Inspect expected maintenance operations safely before executing changes.
+
+---
 
 ## 📦 Installation & Setup
 
@@ -36,153 +31,174 @@ An automated maintenance and remediation agent for GitHub repositories.
    cd gh-helper-agent
    ```
 
-2. **Set Environment Variables**:
-   Export your GitHub Personal Access Token (`GITHUB_TOKEN`):
+2. **Configure Environment Variables**:
+   Export your GitHub Personal Access Token (`GITHUB_TOKEN`) and optional LLM key (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or place them in `.env`:
    ```bash
    export GITHUB_TOKEN="ghp_your_github_token_here"
+   export GITHUB_OWNER="jsoehner"
+   # Optional for autonomous LLM resolution:
+   export GEMINI_API_KEY="AIza..."   # or OPENAI_API_KEY / OLLAMA_URL
    ```
 
-## 🐳 Docker Containerization & Daily Workflow
+No `pip install` or Redis sidecar is required — `gh-helper-agent` runs on Python 3 standard library + SQLite WAL (`data/runs.db`).
 
-`gh-helper-agent` is containerized into a minimal, secure single-container image powered by **Chainguard Python** (`cgr.dev/chainguard/python`).
+---
 
-### Run via Docker
+## 💻 Command Line Interface (CLI) Usage
 
+Everything in `gh-helper-agent` is designed to run **CLI-first** with zero UI dependencies.
+
+![gh-helper-agent CLI Workflow](docs/images/cli-workflow-demo.png)
+
+### 1. Dry-Run Preview & Full Fleet Maintenance
 ```bash
-# Build the container image locally
-docker build -t gh-helper-agent .
+# Safe dry-run preview across all repositories
+python3 github_helper_agent.py --owner jsoehner --dry-run --all
 
-# Standard run using environment variables
-docker run --rm \
-  -e GITHUB_TOKEN="ghp_your_github_token_here" \
-  -e GITHUB_OWNER="jsoehner" \
-  gh-helper-agent --all
+# Run all maintenance tasks (scan/fix PRs & alerts, sync forks, report stale repos)
+python3 github_helper_agent.py --owner jsoehner --all
 
-# Run with host Docker socket access (if running local container builds/scans)
-docker run --rm \
-  -v /run/docker.sock:/var/run/docker.sock \
-  --env-file .env \
-  gh-helper-agent --all
-```
-
-### Daily Security & Base Image Update Workflow
-
-Automated GitHub Actions pipelines decouple container builds and security testing into separate, non-sequential workflows:
-1. **Dependency Update Pipeline** (`.github/workflows/dependency-update.yml`): Runs daily at 03:00 UTC to build, tag, and publish updated Chainguard Python containers to GHCR (`ghcr.io/jsoehner/gh-helper-agent:latest`).
-2. **Security Testing Pipeline** (`.github/workflows/security-testing.yml`): Runs daily at 04:00 UTC and on PRs to perform non-blocking **Trivy** container vulnerability scanning (`CRITICAL,HIGH` severity gates) and **Semgrep** SAST code scanning.
-
-
-## 🛠️ Usage
-
-### Run Audit in Dry-Run Mode (Safe Preview)
-```bash
-python3 github_helper_agent.py --owner jsoehner --dry-run --scan-and-fix-all --sync-forks --check-stale
-```
-
-### Assess & Review Dependabot Alerts Across Repositories
-```bash
-# Audit all open Dependabot alerts across account
-python3 github_helper_agent.py --owner jsoehner --check-alerts
-
-# Filter alerts by severity and ecosystem
-python3 github_helper_agent.py --owner jsoehner --check-alerts --severity critical --ecosystem npm
-
-# Audit alerts for a specific repository
-python3 github_helper_agent.py --owner jsoehner --repo my-app --check-alerts
-```
-
-### Scan and Fix All Repositories
-```bash
+# Scan and fix issues, Dependabot alerts, and PRs across all repos (or one --repo)
 python3 github_helper_agent.py --owner jsoehner --scan-and-fix-all
+python3 github_helper_agent.py --repo jsoehner/my-app --scan-and-fix-all
 ```
 
-### Sync Forked Repositories
+### 2. Security Audits: Dependabot Alerts, Code Scanning (SAST), & OSS Upgrades
 ```bash
-# Standard fast-forward / merge-upstream sync
+# Audit Dependabot alerts (optionally filter by --severity and --ecosystem)
+python3 github_helper_agent.py --owner jsoehner --check-alerts
+python3 github_helper_agent.py --owner jsoehner --check-alerts --severity critical --ecosystem npm
+python3 github_helper_agent.py --repo jsoehner/my-app --check-alerts
+
+# Explain open Code Scanning (SAST) alerts with CWE playbooks
+python3 github_helper_agent.py --repo jsoehner/my-app --check-code-scanning
+
+# Analyze OSS dependency upgrades (semver risk, breaking-change notes, test commands)
+python3 github_helper_agent.py --repo jsoehner/my-app --check-oss-upgrades
+```
+
+### 3. Autonomous LLM Issue, PR, & Code Scanning Resolution
+```bash
+# Discover available models from Ollama, Google Gemini, or OpenAI
+python3 github_helper_agent.py --list-models --llm-provider ollama
+python3 github_helper_agent.py --list-models --llm-provider gemini
+
+# Resolve a single issue via Multi-Agent Pipeline (Researcher -> Worker -> Reviewer)
+python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 --llm-provider gemini --llm-model gemini-2.5-pro
+
+# Resolve with local Ollama and per-role model overrides
+python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 \
+  --llm-provider ollama --planner-model qwen3.6:27b --worker-model gemma4:12b --reviewer-model qwen3:14B
+
+# Autonomously remediate a Code Scanning SAST alert (#7)
+python3 github_helper_agent.py --repo jsoehner/my-app --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-2.5-pro
+
+# Sequentially evaluate & resolve all open issues/PRs in a repository (oldest first)
+python3 github_helper_agent.py --repo jsoehner/my-app --resolve-batch --llm-provider openai --llm-model gpt-4o
+```
+
+### 4. Fork Sync, Branch Migration, Stale Repos, & Run History
+```bash
+# Sync forked repositories from upstream (or force-reset divergent local commits)
 python3 github_helper_agent.py --owner jsoehner --sync-forks
-
-# Discard local divergent commits on fork(s) and force-reset to match upstream HEAD
-python3 github_helper_agent.py --owner jsoehner --force-reset-forks
 python3 github_helper_agent.py --owner jsoehner --repo my-fork --force-reset-forks
-```
 
-### Identify Stale Repositories (>1 Year Inactive)
-```bash
+# Migrate default branch from master -> main (strictly blocked on forks)
+python3 github_helper_agent.py --repo jsoehner/my-app --migrate-branch
+
+# Check repositories inactive for >1 year
 python3 github_helper_agent.py --owner jsoehner --check-stale
+
+# Inspect, view logs, or clean persisted SQLite run history (shared with the Web UI)
+python3 github_helper_agent.py --list-runs
+python3 github_helper_agent.py --show-run <RUN_ID>
+python3 github_helper_agent.py --delete-run <RUN_ID>
+python3 github_helper_agent.py --clear-runs
 ```
 
-### Start the Unified Web UI & REST API Dashboard
+---
+
+## 🌐 Built-In Web UI & REST API Framework
+
+In addition to the CLI, `gh-helper-agent` ships with a **complete, hardened Web UI and REST API dashboard** built directly into the same zero-dependency Python runtime (SQLite WAL persistence, defense-in-depth HTTP headers, XSS escaping, same-origin defaults, and legacy `/issue/create-pr` compatibility).
+
 ```bash
 python3 github_helper_agent.py --serve --host 127.0.0.1 --port 8080
 ```
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to browse repositories, inspect Issues/PRs/Dependabot Alerts, configure Ollama/OpenAI models, launch single/batch autonomous resolution, sync forks, or migrate `master` → `main`.
 
-### Autonomous LLM Issue / PR Resolution (CLI)
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to browse priority-sorted repositories, inspect Issues / PRs / Dependabot Alerts / Code Scanning defects / OSS Upgrades, configure per-role LLM models, launch any CLI operation with one click, and stream real-time execution logs:
+
+![gh-helper-agent Built-In Web UI Dashboard](docs/images/web-ui-dashboard.png)
+
+### CLI ↔ Web UI Feature Parity Matrix
+
+| Capability | CLI Command | Web UI / REST API |
+| :--- | :--- | :--- |
+| Multi-Agent Issue / PR Resolution | `--resolve owner/repo/issues/42` | **Resolve Selected Issue / PR** (`POST /api/resolve`, `/issue/create-pr`) |
+| Autonomous Code Scanning Remediation | `--repo owner/repo --resolve-code-scanning 7` | **Remediate Selected Code Scanning Defect** (`POST /api/resolve-code-scanning`) |
+| Sequential Batch Repo Evaluation | `--repo owner/repo --resolve-batch` | **Batch Resolve Repo** (`POST /api/resolve-batch`) |
+| Scan & Fix Selected / All Repos | `--scan-and-fix-all` (`--repo`) | **Scan & Fix Selected / All Repos** (`POST /api/scan-repo`) |
+| Audit Dependabot Alerts | `--check-alerts` (`--repo`) | **Audit Dependabot Alerts** (`POST /api/check-alerts`, `GET /api/repos/{o}/{r}/alerts`) |
+| Explain Code Scanning Defects | `--check-code-scanning` (`--repo`) | **Explain Code Scanning Defects** (`POST /api/check-code-scanning`) |
+| Analyze OSS Upgrades | `--check-oss-upgrades` (`--repo`) | **Analyze OSS Upgrades** (`POST /api/check-oss-upgrades`) |
+| Check Stale Repos (>1 yr) | `--check-stale` | **Check Stale Repos (>1 yr)** (`POST /api/check-stale`) |
+| Run All Maintenance | `--all` | **Run All Maintenance (--all)** (`POST /api/run-all`) |
+| Sync / Force-Reset Forks | `--sync-forks` / `--force-reset-forks` | **Sync / Force-Reset Fork(s)** (`POST /api/sync-forks`) |
+| Branch Migration (`master` → `main`) | `--repo owner/repo --migrate-branch` | **Migrate master -> main** (`POST /api/migrate-branch`) |
+| LLM Model Discovery | `--list-models --llm-provider <p>` | Model dropdown (`GET /api/models`) |
+| Run History & Log Management | `--list-runs`, `--show-run`, `--delete-run`, `--clear-runs` | Run tabs + per-run `×` delete + **Clear History** (`GET/DELETE /api/runs`) |
+| Dry-Run Safety Mode | `--dry-run` | Header **Dry-Run** toggle (`dryRun: "true"`) |
+
+---
+
+## 🐳 Docker Containerization
+
+`gh-helper-agent` provides a multi-stage [Dockerfile](Dockerfile) with two targets:
+- **`minimal` (default)**: Zero-CVE distroless **Chainguard Python** (`cgr.dev/chainguard/python:latest`) for lightweight CLI/API maintenance (`--all`, `--check-alerts`, `--sync-forks`).
+- **`serve`**: Hardened non-root Alpine Python runtime with `git` installed for in-container Web UI (`--serve`) and autonomous repository cloning/editing (`--resolve`, `--resolve-batch`, `--migrate-branch`) — no Redis sidecar required.
+
 ```bash
-# Resolve a single issue using the Multi-Agent Pipeline (Researcher -> Worker -> Reviewer)
-python3 github_helper_agent.py --resolve jsoehner/my-repo/issues/42 --llm-provider ollama --llm-model qwen3:14B
+# Start the built-in Web UI container on http://127.0.0.1:8080
+./run.sh serve
 
-# Resolve using Google Gemini (reads GEMINI_API_KEY / GOOGLE_API_KEY from env or --llm-api-key)
-GEMINI_API_KEY="AIza..." python3 github_helper_agent.py --resolve jsoehner/my-repo/issues/42 --llm-provider gemini --llm-model gemini-2.5-pro
+# Run any CLI command inside the git-enabled container
+./run.sh cli --repo jsoehner/my-app --check-alerts --check-code-scanning
 
-# Batch-evaluate all open issues & PRs in a repository (oldest first)
-python3 github_helper_agent.py --repo jsoehner/my-repo --resolve-batch --llm-provider openai --llm-model gpt-4o
+# Pull and run the minimal distroless GHCR image for scheduled fleet maintenance
+./run.sh ghcr --all --dry-run
 
-# Migrate default branch from master to main (blocked on forked repos)
-python3 github_helper_agent.py --repo jsoehner/my-repo --migrate-branch
-
-# Explain open Code Scanning (SAST) security defects & CWE remediation playbooks
-python3 github_helper_agent.py --repo jsoehner/my-repo --check-code-scanning
-
-# Autonomously remediate Code Scanning Alert #7 via Multi-Agent Pipeline
-python3 github_helper_agent.py --repo jsoehner/my-repo --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-2.5-pro
-
-# Analyze OSS upgrades (semver risk, breaking-change notes, verification commands)
-python3 github_helper_agent.py --repo jsoehner/my-repo --check-oss-upgrades
+# Stop the Web UI container
+./run.sh stop
 ```
 
-## 🤖 Subagent & Context Management
-
-This repository includes:
-- `AGENT.md`: Ready-to-import prompt definition for subagent runners, AI coding assistants (such as Antigravity), or CI/CD workflow tasks.
-- `MEMORY.md`: Persistent memory file tracking repository architecture decisions, operational gotchas, and change logs for automated agents.
-
+---
 
 ## ⚠️ Gotchas & Troubleshooting
 
 For a complete reference of operational constraints and edge cases, see the full [Troubleshooting & Gotchas Guide](docs/TROUBLESHOOTING.md).
 
-### Highlights & Gotchas Reference:
-- **[Gotcha 1-10: Core API & Permission Constraints](docs/TROUBLESHOOTING.md#gotcha-1)**: GitHub REST API issues vs PR filtering, PAT scope requirements (`repo`, `delete_repo`), rate limit thresholds, auto-merge squash requirements, and pagination.
-- **[Gotcha 11-17: Timestamps, Fork Sync & Container Mounts](docs/TROUBLESHOOTING.md#gotcha-11)**: ISO 8601 `Z` parsing, divergent local commit handling (`HTTP 409`), patch diff previews, `.env` parsing hierarchy, and host Docker socket `/run/docker.sock` volume mounting.
-- **[Gotcha 18-20: Socket Permissions & Distroless Containers](docs/TROUBLESHOOTING.md#gotcha-18)**: Container non-root socket permission boundaries, Chainguard minimal image interactive debugging limits, and secret environment volume vs variable injection.
-- **[Gotcha 21: Unmergeable PR Handling & Diagnostic Commenting](docs/TROUBLESHOOTING.md#gotcha-21)**: Diagnostic PR issue commenting and status tracking for PRs returning HTTP 405/422.
-- **[Gotcha 22: Decoupled Workflow Execution Boundaries](docs/TROUBLESHOOTING.md#gotcha-22)**: Independent scheduling for container image publishing and security/SAST scanning workflows.
-- **[Gotcha 23: Node 24 GitHub Actions Deprecation Warning](docs/TROUBLESHOOTING.md#gotcha-23)**: Node 24 runtime support via updated action versions.
-- **[Gotcha 24: Immutable 40-Character Commit SHA Action Pinning](docs/TROUBLESHOOTING.md#gotcha-24)**: Supply chain hardening via explicit commit SHA action pinning.
-- **[Gotcha 25: Gitleaks Action Strict Input Validation](docs/TROUBLESHOOTING.md#gotcha-25)**: `gitleaks/gitleaks-action@v3` parameter schema compliance.
-- **[Gotcha 26: API Rate Limit Throttling & Backoff](docs/TROUBLESHOOTING.md#gotcha-26)**: Automatic retry with exponential backoff on HTTP 429/403 rate limit responses.
-- **[Gotcha 27: Build-Phase Container Unit Tests](docs/TROUBLESHOOTING.md#gotcha-27)**: Running unit tests during Docker builder phase ensures zero regressions before container push.
-- **[Gotcha 28: Dependabot Security Alerts API & Strategy Classification](docs/TROUBLESHOOTING.md#gotcha-28)**: Dependabot alerts API querying, semver jump classification, and ecosystem-specific remediation planning.
+- **[Gotcha 1-10: Core API & Permission Constraints](docs/TROUBLESHOOTING.md#gotcha-1)**: GitHub REST API issues vs PR filtering, PAT scopes (`repo`, `delete_repo`), rate limits, and squash merge requirements.
+- **[Gotcha 11-20: Fork Sync & Container Mounts](docs/TROUBLESHOOTING.md#gotcha-11)**: Divergent fork handling (`HTTP 409`), `.env` parsing, and distroless container boundaries.
+- **[Gotcha 21-28: CI Hardening & Dependabot Alerts](docs/TROUBLESHOOTING.md#gotcha-21)**: Unmergeable PR diagnostics, 40-char SHA pinning, API backoff, and Dependabot strategy classification.
 
-
+---
 
 ## 🔐 SBOM, CBOM & PQC Governance
 
-This repository integrates the [`jsoehner/jsi-bom-actions`](https://github.com/jsoehner/jsi-bom-actions) GitHub Action ([`.github/workflows/sbom-cbom.yml`](.github/workflows/sbom-cbom.yml)) for automated Software Bill of Materials (SBOM), Cryptographic Bill of Materials (CBOM), and Post-Quantum Cryptography (PQC) readiness auditing.
+This repository integrates [`jsoehner/jsi-bom-actions`](https://github.com/jsoehner/jsi-bom-actions) ([`.github/workflows/sbom-cbom.yml`](.github/workflows/sbom-cbom.yml)) for automated Software Bill of Materials (SBOM), Cryptographic Bill of Materials (CBOM), and Post-Quantum Cryptography (PQC) readiness auditing.
 
 - **Latest Audit Report:** [`docs/security/CRYPTOGRAPHIC_AUDIT.md`](docs/security/CRYPTOGRAPHIC_AUDIT.md)
-- **Learn More:** [jsoehner/jsi-bom-actions](https://github.com/jsoehner/jsi-bom-actions)
 
-## Architectural Decision Record
+## Architectural Decision Records (Latest 4)
 
-For detailed architectural context, design rationale, trade-off analysis, and regulatory traceability, refer to:
-- [ADR-0001: Automated SBOM & CBOM Supply Chain Governance and Post-Quantum Cryptography Readiness](docs/adr/0001-automated-sbom-cbom-supply-chain-governance.md)
+For the full decision log, see [`docs/adr/README.md`](docs/adr/README.md).
+
+- [ADR-0005: Adopt `jsi-build-verify` Functional Verification & Enforce 100% CLI ↔ Web UI Parity](docs/adr/0005-adopt-jsi-build-verify-and-cli-ui-parity.md)
+- [ADR-0004: Consolidate `gh-issue-agent` into `gh-helper-agent` with Security Hardening and Hard Fork Guardrails](docs/adr/0004-consolidate-gh-issue-agent-and-security-hardening.md)
+- [ADR-0003: Adopt `jsi-depend-manager` Governance](docs/adr/0003-adopt-jsi-depend-manager-governance.md)
+- [ADR-0002: Enforce Default SSL Context for `HTTPSConnection`](docs/adr/0002-enforce-default-ssl-context-for-httpsconnection.md)
 
 ---
 
 ## 📄 License
 MIT License
-
-## 🛡️ Security & Cryptographic Posture
-This project tracks Software & Cryptographic Bill of Materials (SBOM & CBOM) and Post-Quantum Cryptography (PQC) readiness. See the latest [Cryptographic Audit & PQC Migration Report](docs/security/CRYPTOGRAPHIC_AUDIT.md).
