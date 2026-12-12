@@ -1,6 +1,8 @@
 # GitHub Helper Agent (`gh-helper-agent`)
 
-[![Build & Functional Verification](https://img.shields.io/badge/Build%20Verification-VERIFIED%20(2026--11--20)-brightgreen)](docs/BUILD_VERIFICATION.md)
+[![Build & Functional Verification](https://img.shields.io/badge/Build%20Verification-VERIFIED%20(2026--12--12)-brightgreen)](docs/BUILD_VERIFICATION.md)
+
+> Last functionally verified on `2026-12-12` (**60/60 unit tests**, CLI smoke checks, and live Web UI/REST API probes) — see the [Build & Functional Verification Report](docs/BUILD_VERIFICATION.md).
 
 An automated, zero-pip-dependency maintenance, security remediation, and autonomous LLM issue/PR resolution agent for GitHub repositories.
 

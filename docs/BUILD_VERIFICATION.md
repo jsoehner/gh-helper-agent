@@ -1,51 +1,40 @@
 # Build & Functional Verification Report
 
-- **Verification Date:** `2026-11-20`
-- **Verified By:** **Jeffs' Automated build and deploy agent**
+- **Verification Date:** `2026-12-12`
+- **Verified By:** **Jeffs' Automated build and deploy agent** (local verification + `jsi-build-verify` v1.0.5 onboarding)
 - **Repository:** `jsoehner/gh-helper-agent` (`main`)
-- **Status:** `VERIFIED`
+- **Status:** `VERIFIED` (Build, 60/60 Unit Tests, CLI Mode, Built-In Web UI & REST API)
 
 ---
 
-## 1. Trusted OSS Split-Horizon Registry Configuration
+## 1. Trusted OSS Split-Horizon & CI Onboarding Status
 
-Configured via `setup_trusted_oss_repo.py` in `virtual` mode with split-horizon LAN/WAN routing and mTLS authentication for GitHub Actions:
-
-| Scope | Setting | Value |
-| :--- | :--- | :--- |
-| Local LAN (`.env`, gitignored) | `TRUSTED_OSS_CACHE_URL` | `http://oss.jsigroup.local:8080` |
-| GitHub Actions Variable | `TRUSTED_OSS_CACHE_URL` | `https://jsigroup-oss.duckdns.org` |
-| GitHub Actions Variable | `TRUSTED_OSS_MODE` | `virtual` |
-| GitHub Actions Variable | `TRUSTED_OSS_GPG_EMAIL` | `oss-signing@the-techy.com` |
-| GitHub Actions Secrets | `OSS_MTLS_CLIENT_CERT`, `OSS_MTLS_CLIENT_KEY` | Configured from local mTLS PKI |
-
-Local git exclude hygiene (`.git/info/exclude`) enforces exclusion of `.env`, `uv.toml`, `.mvn/settings.xml`, `.mvn/maven.config`, and `.npmrc`.
+- **Workflow Onboarded:** `.github/workflows/verify.yml` pinned to `jsoehner/jsi-build-verify` **`v1.0.5`** (`ce3a27cf355262f209bb6d8f20a50a94be1745f9`) with `commit_mode: auto`, weekly off-peak schedule, and `workflow_dispatch`.
+- **Secrets Configured:** `GEMINI_API_KEY`, `OSS_MTLS_CLIENT_CERT`, `OSS_MTLS_CLIENT_KEY`.
+- **GitHub Actions Run `48965187440` Note:** The cloud runner reached `Configure Trusted OSS Cache (mTLS)` and exited before Pi Agent execution because `https://jsigroup-oss.duckdns.org/healthz` returned `HTTP 000000` (connection timeout/refused — check pfSense `github_actions_cidrs` allowlist / WAN cache reachability). Once reachable, re-trigger `gh workflow run verify.yml --repo jsoehner/gh-helper-agent`.
 
 ---
 
 ## 2. Build & Runtime Stack
 
-- **Runtime:** Zero-dependency Python 3 standard-library CLI (`github_helper_agent.py`)
-- **Container:** Multi-stage `Dockerfile` using `cgr.dev/chainguard/python:latest-dev` (builder + build-phase `unittest`) and `cgr.dev/chainguard/python:latest` (distroless `nonroot` runtime)
+- **Runtime:** Zero-pip-dependency Python 3 standard-library CLI + built-in Web UI (`github_helper_agent.py`, `gh_helper/`, `static/index.html`, SQLite WAL `data/runs.db`)
+- **Container:** Multi-stage `Dockerfile` with `minimal` (default distroless Chainguard Python) and `serve` (`git`-enabled non-root Alpine Python + `docker-compose.yml` + `run.sh`)
 
 ### Commands Executed
 
 ```bash
-# Syntax / bytecode check
-python3 -m py_compile github_helper_agent.py test_github_helper_agent.py
+# Syntax / bytecode check across all modules & tests
+python3 -m py_compile github_helper_agent.py test_github_helper_agent.py gh_helper/*.py tests/*.py
 
-# Native unittest discovery
-python3 -m unittest discover -s . -p "test_*.py" -v
+# Native unittest discovery (CLI, Fork Guardrail, DBSC/SAST/OSS, Web UI & CLI/UI Parity)
+python3 -m unittest discover -s . -p "test_*.py"
 
-# Pytest execution via Trusted OSS Harbor virtual PyPI index
-uv run --index-url http://oss.jsigroup.local:8080/pypi/virtual/simple --with pytest pytest -v
-
-# Host CLI smoke test
+# Host CLI smoke tests
 python3 github_helper_agent.py --help
+python3 github_helper_agent.py --list-runs
 
-# Multi-stage Chainguard Docker build & container CLI smoke test
-docker build -t gh-helper-agent-verify:local .
-docker run --rm gh-helper-agent-verify:local --help
+# Live Web UI & REST API verification
+python3 github_helper_agent.py --serve --host 127.0.0.1 --port 18089
 ```
 
 ---
@@ -53,12 +42,11 @@ docker run --rm gh-helper-agent-verify:local --help
 ## 3. Functional Verification Results
 
 | Check | Result | Details |
-| :--- | :--- | :--- |
+| :--- | :---: | :--- |
 | Fork Guardrail (`check_fork_guardrail.py`) | **PASS** | `ALLOWED_STANDALONE` (not a fork) |
-| Python Bytecode (`py_compile`) | **PASS** | `github_helper_agent.py`, `test_github_helper_agent.py` compiled cleanly |
-| Native Unit Tests (`unittest discover`) | **PASS** | **34/34 tests passed** in `0.019s` (17 test cases in `test_github_helper_agent.py`, also re-exported via `tests/test_agent.py`) |
-| Trusted OSS `uv` + `pytest` Suite | **PASS** | **34/34 tests passed** in `0.12s` (`pytest-9.2.0` resolved from `http://oss.jsigroup.local:8080/pypi/virtual/simple`) |
-| Host CLI Smoke Test (`--help`) | **PASS** | Exit code `0`; verified all CLI flags (`--owner`, `--repo`, `--all`, `--scan-and-fix-all`, `--check-alerts`, `--severity`, `--ecosystem`, `--sync-forks`, `--check-stale`, `--dry-run`) |
-| Docker Multi-Stage Build (`Dockerfile`) | **PASS** | Builder stage ran `python -m unittest discover -s . -p "test_*.py"` and produced minimal `nonroot` Chainguard runtime image |
-| Container CLI Smoke Test (`docker run --rm ... --help`) | **PASS** | Exit code `0`; printed full CLI usage from distroless `nonroot` container |
-| Web UI / HTTP API Probes | **N/A** | Pure CLI / container agent (no HTTP server or Web UI) |
+| Python Bytecode (`py_compile`) | **PASS** | `github_helper_agent.py`, `gh_helper/*.py`, `tests/*.py` compiled cleanly |
+| Native Unit Tests (`unittest discover`) | **PASS** | **60/60 tests passed** in `1.48s` (including CLI/UI parity, fork guardrails, SAST/OSS analysis, SQLite WAL, and HTTP security headers) |
+| Host CLI Smoke Test (`--help`, `--list-runs`) | **PASS** | Exit code `0`; verified all CLI flags and run-history commands |
+| Live Web UI (`GET /`) | **PASS** | HTTP `200` (`45,882 bytes`), `X-Content-Type-Options: nosniff`, rendered cleanly in headless Chrome (`docs/images/web-ui-dashboard.png`) |
+| REST API Probes (`GET /api/config`, `GET /api/runs`) | **PASS** | HTTP `200` JSON responses with defense-in-depth security headers and zero API key leakage |
+| ADR Security Gatekeeper | **PASS** | Verified `docs/adr/0005-adopt-jsi-build-verify-and-cli-ui-parity.md` |
