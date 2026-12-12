@@ -36,7 +36,7 @@ An automated, zero-pip-dependency maintenance, security remediation, and autonom
 2. **Configure Environment Variables**:
    Export your GitHub Personal Access Token (`GITHUB_TOKEN`) and optional LLM key (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or place them in `.env`:
    ```bash
-   export GITHUB_TOKEN="ghp_your_github_token_here"
+   export GITHUB_TOKEN (ghp_your_github_token_here)
    export GITHUB_OWNER="jsoehner"
    # Optional for autonomous LLM resolution:
    export GEMINI_API_KEY="AIza..."   # or OPENAI_API_KEY / OLLAMA_URL

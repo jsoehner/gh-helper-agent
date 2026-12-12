@@ -1,7 +1,7 @@
 # Build & Functional Verification Report
 
 - **Verification Date:** `2026-12-12`
-- **Verified By:** **Jeffs' Automated build and deploy agent** (local verification + `jsi-build-verify` v1.0.5 onboarding)
+- **Verified By:** **Jeffs' Automated build and deploy agent** running via Pi Agent in GitHub Actions
 - **Repository:** `jsoehner/gh-helper-agent` (`main`)
 - **Status:** `VERIFIED` (Build, 60/60 Unit Tests, CLI Mode, Built-In Web UI & REST API)
 
