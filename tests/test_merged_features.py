@@ -285,6 +285,46 @@ class TestLLMClient(unittest.TestCase):
                 missing_client.validate_credentials()
             self.assertIn("GEMINI_API_KEY", str(ctx.exception))
 
+    @patch("gh_helper.llm_client._http_json_request")
+    def test_tool_calling_cache_invalidation_loop_breaker_and_timeouts(self, mock_req):
+        from gh_helper.llm_client import DEFAULT_CLOUD_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS
+
+        # Cloud providers default to 120s timeout; Ollama retains 45m local timeout
+        self.assertEqual(LLMClient("gemini", None, "gemini-3.8-flash", api_key="k").timeout, DEFAULT_CLOUD_TIMEOUT_SECONDS)
+        self.assertEqual(LLMClient("openai", None, "gpt-4o", api_key="k").timeout, DEFAULT_CLOUD_TIMEOUT_SECONDS)
+        self.assertEqual(LLMClient("ollama", None, "qwen3:14B").timeout, DEFAULT_TIMEOUT_SECONDS)
+
+        # Mutating tool invalidates read-only cache so subsequent get_git_diff runs fresh
+        executed = []
+        mock_req.side_effect = [
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "get_git_diff", "arguments": "{}"}}]}}]},
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "write_file", "arguments": '{"relative_path": "a.txt", "content": "x"}'}}]}}]},
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c3", "type": "function", "function": {"name": "get_git_diff", "arguments": "{}"}}]}}]},
+            {"choices": [{"message": {"content": "Fresh diff seen!", "tool_calls": []}}]},
+        ]
+        client = LLMClient("gemini", None, "gemini-3.8-flash", api_key="k")
+        out = client.run_agent_loop("sys", "usr", [], lambda n, a: (executed.append(n) or f"res:{n}:{len(executed)}"))
+        self.assertEqual(out, "Fresh diff seen!")
+        self.assertEqual(executed, ["get_git_diff", "write_file", "get_git_diff"])
+
+        # Repeated cached read-only tool loop breaks after 2 consecutive cached turns
+        mock_req.side_effect = [
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "l1", "type": "function", "function": {"name": "read_file", "arguments": '{"relative_path": "a.txt"}'}}]}}]},
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "l2", "type": "function", "function": {"name": "read_file", "arguments": '{"relative_path": "a.txt"}'}}]}}]},
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "l3", "type": "function", "function": {"name": "read_file", "arguments": '{"relative_path": "a.txt"}'}}]}}]},
+            {"choices": [{"message": {"content": "Broke out cleanly!", "tool_calls": []}}]},
+        ]
+        out_loop = client.run_agent_loop("sys", "usr", [], lambda n, a: "file-body")
+        self.assertEqual(out_loop, "Broke out cleanly!")
+
+        # Budget exhaustion on first call in a turn does not raise UnboundLocalError
+        mock_req.side_effect = [
+            {"choices": [{"message": {"content": "", "tool_calls": [{"id": "b1", "type": "function", "function": {"name": "list_directory", "arguments": "{}"}}]}}]},
+            {"choices": [{"message": {"content": "Immediate wrap-up!", "tool_calls": []}}]},
+        ]
+        client_zero = LLMClient("gemini", None, "gemini-3.8-flash", api_key="k", max_tool_calls=0)
+        self.assertEqual(client_zero.run_agent_loop("sys", "usr", [], lambda n, a: "ok"), "Immediate wrap-up!")
+
 
 class TestRepoToolsAndOrchestrator(unittest.TestCase):
     def test_file_tools_and_dependabot_cooldown(self):

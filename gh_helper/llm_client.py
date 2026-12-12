@@ -10,11 +10,13 @@ import http.client
 import json
 import os
 import ssl
+import time
 from urllib.parse import urlparse
 
 from .security import redact_secrets, validate_llm_base_url
 
 DEFAULT_TIMEOUT_SECONDS = 2700  # 45 minutes (matches gh-issue-agent for local LLMs)
+DEFAULT_CLOUD_TIMEOUT_SECONDS = 120  # 2 minutes per turn for cloud APIs (Gemini/OpenAI)
 MAX_TOOL_ITERATIONS = 20
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 _READ_ONLY_TOOLS = {
@@ -38,8 +40,8 @@ class LLMClientError(RuntimeError):
     """Raised on unrecoverable LLM HTTP or protocol errors."""
 
 
-def _http_json_request(url, method="GET", payload=None, headers=None, timeout=DEFAULT_TIMEOUT_SECONDS):
-    """Perform an HTTP/HTTPS JSON request using stdlib http.client."""
+def _http_json_request(url, method="GET", payload=None, headers=None, timeout=DEFAULT_TIMEOUT_SECONDS, retries=2):
+    """Perform an HTTP/HTTPS JSON request using stdlib http.client with transient retry."""
     safe_url = validate_llm_base_url(url)
     parsed = urlparse(safe_url)
     host = parsed.hostname
@@ -60,28 +62,41 @@ def _http_json_request(url, method="GET", payload=None, headers=None, timeout=DE
         body = json.dumps(payload).encode("utf-8")
         req_headers["Content-Type"] = "application/json"
 
-    conn = None
-    try:
-        if parsed.scheme == "https":
-            context = ssl.create_default_context()
-            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
-        else:
-            conn = http.client.HTTPConnection(host, port, timeout=timeout)
-        conn.request(method, path, body=body, headers=req_headers)
-        resp = conn.getresponse()
-        raw = resp.read().decode("utf-8", errors="replace")
-        if 200 <= resp.status < 300:
-            return json.loads(raw) if raw.strip() else {}
-        raise LLMClientError(f"LLM API HTTP {resp.status}: {redact_secrets(raw[:500])}")
-    except LLMClientError:
-        raise
-    except TimeoutError as exc:
-        raise LLMClientError("LLM Request Timed Out") from exc
-    except Exception as exc:
-        raise LLMClientError(f"LLM request failed: {redact_secrets(str(exc))}") from exc
-    finally:
-        if conn:
-            conn.close()
+    attempts = max(1, int(retries))
+    last_exc = None
+    for attempt in range(attempts):
+        conn = None
+        try:
+            if parsed.scheme == "https":
+                context = ssl.create_default_context()
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            conn.request(method, path, body=body, headers=req_headers)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            if 200 <= resp.status < 300:
+                return json.loads(raw) if raw.strip() else {}
+            err = LLMClientError(f"LLM API HTTP {resp.status}: {redact_secrets(raw[:500])}")
+            if resp.status in (429, 502, 503, 504) and attempt + 1 < attempts:
+                last_exc = err
+                time.sleep(min(2 * (attempt + 1), 5))
+                continue
+            raise err
+        except LLMClientError:
+            raise
+        except TimeoutError as exc:
+            last_exc = LLMClientError("LLM Request Timed Out")
+            if attempt + 1 < attempts:
+                time.sleep(1)
+                continue
+            raise last_exc from exc
+        except Exception as exc:
+            raise LLMClientError(f"LLM request failed: {redact_secrets(str(exc))}") from exc
+        finally:
+            if conn:
+                conn.close()
+    raise last_exc or LLMClientError("LLM request failed")
 
 
 def discover_models(provider, base_url, api_key=None):
@@ -177,7 +192,7 @@ def discover_models(provider, base_url, api_key=None):
 class LLMClient:
     """Unified chat-with-tools client for Ollama, Google Gemini, and OpenAI-compatible endpoints."""
 
-    def __init__(self, provider, base_url, model, api_key=None, timeout=DEFAULT_TIMEOUT_SECONDS, max_tool_calls=MAX_TOOL_ITERATIONS):
+    def __init__(self, provider, base_url, model, api_key=None, timeout=None, max_tool_calls=MAX_TOOL_ITERATIONS):
         self.provider = (provider or "openai").strip().lower()
         if not base_url:
             if self.provider == "ollama":
@@ -211,7 +226,10 @@ class LLMClient:
                     or os.environ.get("OPENAI_API_KEY", "")
                 ).strip().strip("'\"")
         self.api_key = clean_key
-        self.timeout = timeout
+        if timeout is None:
+            self.timeout = DEFAULT_TIMEOUT_SECONDS if self.provider == "ollama" else DEFAULT_CLOUD_TIMEOUT_SECONDS
+        else:
+            self.timeout = timeout
         self.max_tool_calls = max_tool_calls
 
     def validate_credentials(self):
@@ -271,17 +289,34 @@ class LLMClient:
             "model": self.model,
             "messages": messages,
         }
+        if self.provider == "gemini" and "gemini-3" in (self.model or "").lower():
+            effort = os.environ.get("GEMINI_REASONING_EFFORT", "low").strip().lower()
+            if effort and effort != "none":
+                payload["reasoning_effort"] = effort
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
-        data = _http_json_request(
-            f"{self.base_url}/chat/completions",
-            method="POST",
-            payload=payload,
-            headers=headers,
-            timeout=self.timeout,
-        )
+        try:
+            data = _http_json_request(
+                f"{self.base_url}/chat/completions",
+                method="POST",
+                payload=payload,
+                headers=headers,
+                timeout=self.timeout,
+            )
+        except LLMClientError as exc:
+            if "reasoning_effort" in payload and "400" in str(exc):
+                payload.pop("reasoning_effort", None)
+                data = _http_json_request(
+                    f"{self.base_url}/chat/completions",
+                    method="POST",
+                    payload=payload,
+                    headers=headers,
+                    timeout=self.timeout,
+                )
+            else:
+                raise
         choices = data.get("choices") or []
         if not choices:
             return "", [], None
@@ -329,6 +364,7 @@ class LLMClient:
         ]
         tool_calls_count = 0
         seen_readonly_calls = {}
+        consecutive_cached_turns = 0
 
         while True:
             content, tool_calls, raw_msg = self._chat_once(messages, tool_schemas)
@@ -369,8 +405,11 @@ class LLMClient:
                 })
 
             budget_exhausted = False
+            turn_cached_count = 0
             for call in tool_calls:
                 tool_calls_count += 1
+                tool_name = call["name"]
+                tool_args = call["arguments"]
                 if tool_calls_count > self.max_tool_calls:
                     if strict_circuit_breaker:
                         raise ToolCircuitBreakerError(
@@ -382,8 +421,6 @@ class LLMClient:
                         "Do not call any more tools; provide your final response now."
                     )
                 else:
-                    tool_name = call["name"]
-                    tool_args = call["arguments"]
                     arg_preview = ", ".join(
                         f"{k}={repr(str(v)[:60])}" for k, v in (tool_args or {}).items()
                     )
@@ -392,6 +429,7 @@ class LLMClient:
 
                     dedup_key = (tool_name, json.dumps(tool_args or {}, sort_keys=True))
                     if tool_name in _READ_ONLY_TOOLS and dedup_key in seen_readonly_calls:
+                        turn_cached_count += 1
                         result_str = (
                             f"[Cached] Already called {tool_name} with identical arguments earlier. "
                             "Reuse the previous output and proceed to your next step."
@@ -406,6 +444,9 @@ class LLMClient:
                             result_str = result_str[:20000] + "\n... (output truncated)"
                         if tool_name in _READ_ONLY_TOOLS:
                             seen_readonly_calls[dedup_key] = True
+                        else:
+                            # Mutating tool changed repository/PR state; invalidate read-only cache
+                            seen_readonly_calls.clear()
 
                     remaining = self.max_tool_calls - tool_calls_count
                     if remaining in (3, 1):
@@ -427,12 +468,23 @@ class LLMClient:
                         "content": result_str,
                     })
 
-            if budget_exhausted:
+            if not budget_exhausted:
+                if turn_cached_count == len(tool_calls):
+                    consecutive_cached_turns += 1
+                else:
+                    consecutive_cached_turns = 0
+
+            if budget_exhausted or (consecutive_cached_turns >= 2 and not strict_circuit_breaker):
                 if logger:
-                    logger(f"[*] Tool budget ({self.max_tool_calls}) reached; requesting final synthesis without tools...")
+                    reason = (
+                        f"Tool budget ({self.max_tool_calls}) reached"
+                        if budget_exhausted
+                        else "Repeated cached read-only tool loop detected"
+                    )
+                    logger(f"[*] {reason}; requesting final synthesis without tools...")
                 messages.append({
                     "role": "user",
-                    "content": "Tool budget reached. Synthesize your final response now using the information already gathered.",
+                    "content": "Stop calling tools and synthesize your final response now using the information already gathered.",
                 })
                 final_content, _, _ = self._chat_once(messages, tools=None)
                 return final_content
