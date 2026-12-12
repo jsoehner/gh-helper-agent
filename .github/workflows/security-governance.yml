@@ -56,21 +56,23 @@ jobs:
             --config "p/cwe-top-25" \
             --sarif --output=/src/semgrep-results.sarif || true
           # Strip in-source nosemgrep-suppressed findings from SARIF so GitHub Code Scanning honors them
+          # Write to a new runner-owned file since the container writes semgrep-results.sarif as root
           python3 -c '
           import json, pathlib
-          p = pathlib.Path("semgrep-results.sarif")
-          if p.exists():
-              d = json.loads(p.read_text(encoding="utf-8"))
+          src = pathlib.Path("semgrep-results.sarif")
+          dst = pathlib.Path("semgrep-results-filtered.sarif")
+          if src.exists():
+              d = json.loads(src.read_text(encoding="utf-8"))
               for run in d.get("runs", []):
                   run["results"] = [r for r in run.get("results", []) if not r.get("suppressions")]
-              p.write_text(json.dumps(d), encoding="utf-8")
+              dst.write_text(json.dumps(d), encoding="utf-8")
           '
 
       - name: Upload Semgrep SARIF to GitHub Security Tab
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         with:
-          sarif_file: semgrep-results.sarif
+          sarif_file: semgrep-results-filtered.sarif
           category: semgrep-sast
 
   # ============================================================================
