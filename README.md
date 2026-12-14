@@ -34,21 +34,22 @@ An automated, zero-pip-dependency maintenance, security remediation, and autonom
    ```
 
 2. **Configure Environment Variables**:
-   Export your GitHub Personal Access Token (`GITHUB_TOKEN`) and optional LLM key (`GEMINI_API_KEY` / `OPENAI_API_KEY`) or place them in `.env`:
+   Export your GitHub Personal Access Token (`GITHUB_TOKEN`) and optional LLM key (`GEMINI_API_KEY` / `OPENAI_API_KEY`), or place them in a local `.env` file (automatically loaded by `github_helper_agent.py`):
    ```bash
-   export GITHUB_TOKEN (ghp_your_github_token_here)
+   export GITHUB_TOKEN="ghp_your_github_token_here"
    export GITHUB_OWNER="jsoehner"
    # Optional for autonomous LLM resolution:
    export GEMINI_API_KEY="AIza..."   # or OPENAI_API_KEY / OLLAMA_URL
    ```
 
-No `pip install` or Redis sidecar is required — `gh-helper-agent` runs on Python 3 standard library + SQLite WAL (`data/runs.db`).
+3. **Run Locally (Recommended Default)**:
+   No `pip install`, Docker daemon, or Redis sidecar is required — `gh-helper-agent` runs directly on your host using Python 3's standard library + SQLite WAL (`data/runs.db`). Use `python3 github_helper_agent.py ...` directly for fastest execution; Docker (`./run.sh`) is strictly optional for sandboxed container execution.
 
 ---
 
 ## 💻 Command Line Interface (CLI) Usage
 
-Everything in `gh-helper-agent` is designed to run **CLI-first** with zero UI dependencies.
+Everything in `gh-helper-agent` is designed to run **locally and CLI-first** with zero external dependencies (`python3 github_helper_agent.py ...`). The examples below target `jsoehner/gh-helper-agent` so they work out of the box — replace it with any repository you own, or omit `--repo` to audit all repositories under `--owner`.
 
 ![gh-helper-agent CLI Workflow](docs/images/cli-workflow-demo.png)
 
@@ -62,7 +63,7 @@ python3 github_helper_agent.py --owner jsoehner --all
 
 # Scan and fix issues, Dependabot alerts, and PRs across all repos (or one --repo)
 python3 github_helper_agent.py --owner jsoehner --scan-and-fix-all
-python3 github_helper_agent.py --repo jsoehner/my-app --scan-and-fix-all
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --scan-and-fix-all
 ```
 
 ### 2. Security Audits: Dependabot Alerts, Code Scanning (SAST), & OSS Upgrades
@@ -70,13 +71,13 @@ python3 github_helper_agent.py --repo jsoehner/my-app --scan-and-fix-all
 # Audit Dependabot alerts (optionally filter by --severity and --ecosystem)
 python3 github_helper_agent.py --owner jsoehner --check-alerts
 python3 github_helper_agent.py --owner jsoehner --check-alerts --severity critical --ecosystem npm
-python3 github_helper_agent.py --repo jsoehner/my-app --check-alerts
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --check-alerts --check-code-scanning
 
 # Explain open Code Scanning (SAST) alerts with CWE playbooks
-python3 github_helper_agent.py --repo jsoehner/my-app --check-code-scanning
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --check-code-scanning
 
 # Analyze OSS dependency upgrades (semver risk, breaking-change notes, test commands)
-python3 github_helper_agent.py --repo jsoehner/my-app --check-oss-upgrades
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --check-oss-upgrades
 ```
 
 ### 3. Autonomous LLM Issue, PR, & Code Scanning Resolution
@@ -86,17 +87,17 @@ python3 github_helper_agent.py --list-models --llm-provider ollama
 python3 github_helper_agent.py --list-models --llm-provider gemini
 
 # Resolve a single issue via Multi-Agent Pipeline (Researcher -> Worker -> Reviewer)
-python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 --llm-provider gemini --llm-model gemini-3-flash-preview
+python3 github_helper_agent.py --resolve jsoehner/gh-helper-agent/issues/42 --llm-provider gemini --llm-model gemini-3-flash-preview
 
 # Resolve with local Ollama and per-role model overrides
-python3 github_helper_agent.py --resolve jsoehner/my-app/issues/42 \
+python3 github_helper_agent.py --resolve jsoehner/gh-helper-agent/issues/42 \
   --llm-provider ollama --planner-model qwen3.6:27b --worker-model gemma4:12b --reviewer-model qwen3:14B
 
 # Autonomously remediate a Code Scanning SAST alert (#7)
-python3 github_helper_agent.py --repo jsoehner/my-app --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-3-flash-preview
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-3-flash-preview
 
 # Sequentially evaluate & resolve all open issues/PRs in a repository (oldest first)
-python3 github_helper_agent.py --repo jsoehner/my-app --resolve-batch --llm-provider openai --llm-model gpt-4o
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --resolve-batch --llm-provider openai --llm-model gpt-4o
 ```
 
 ### 4. Fork Sync, Branch Migration, Stale Repos, & Run History
@@ -106,7 +107,7 @@ python3 github_helper_agent.py --owner jsoehner --sync-forks
 python3 github_helper_agent.py --owner jsoehner --repo my-fork --force-reset-forks
 
 # Migrate default branch from master -> main (strictly blocked on forks)
-python3 github_helper_agent.py --repo jsoehner/my-app --migrate-branch
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --migrate-branch
 
 # Check repositories inactive for >1 year
 python3 github_helper_agent.py --owner jsoehner --check-stale
@@ -153,7 +154,17 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to browse priority-sorted re
 
 ---
 
-## 🐳 Docker Containerization
+## 🐳 Docker Containerization (Optional)
+
+Running `python3 github_helper_agent.py ...` directly on your host is the fastest default for everyday CLI audits and the local Web UI. Use Docker (`./run.sh`) only when you want **container sandboxing** (`read_only: true`, `no-new-privileges:true`, non-root user) for autonomous LLM cloning/test execution, or **portable scheduled runs** via GHCR.
+
+```mermaid
+flowchart LR
+    Start["Run gh-helper-agent"] --> Choice{"Need container isolation or CI/cron image?"}
+    Choice -- "No (Default / Fastest)" --> Local["Local Python 3 Host: python3 github_helper_agent.py"]
+    Choice -- "Yes (Sandboxed Git / Web UI)" --> Serve["Docker serve Target: ./run.sh serve or ./run.sh cli"]
+    Choice -- "Yes (Minimal Scheduled Audit)" --> GHCR["Distroless GHCR Image: ./run.sh ghcr --all --dry-run"]
+```
 
 `gh-helper-agent` provides a multi-stage [Dockerfile](Dockerfile) with two targets:
 - **`minimal` (default)**: Zero-CVE distroless **Chainguard Python** (`cgr.dev/chainguard/python:latest`) for lightweight CLI/API maintenance (`--all`, `--check-alerts`, `--sync-forks`).
@@ -163,8 +174,8 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to browse priority-sorted re
 # Start the built-in Web UI container on http://127.0.0.1:8080
 ./run.sh serve
 
-# Run any CLI command inside the git-enabled container
-./run.sh cli --repo jsoehner/my-app --check-alerts --check-code-scanning
+# Run any CLI command inside the git-enabled container (replace with your target repo, or omit --repo for all)
+./run.sh cli --repo jsoehner/gh-helper-agent --check-alerts --check-code-scanning
 
 # Pull and run the minimal distroless GHCR image for scheduled fleet maintenance
 ./run.sh ghcr --all --dry-run
@@ -175,13 +186,14 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to browse priority-sorted re
 
 ---
 
-## ⚠️ Gotchas & Troubleshooting
+## ❓ FAQ, Gotchas & Troubleshooting
 
-For a complete reference of operational constraints and edge cases, see the full [Troubleshooting & Gotchas Guide](docs/TROUBLESHOOTING.md).
-
+- **[Frequently Asked Questions (`docs/FAQ.md`)](docs/FAQ.md)**: Local Python vs. Docker execution, resolving `HTTP 404` on `--repo`, token scopes, LLM provider setup, and fork guardrails.
 - **[Gotcha 1-10: Core API & Permission Constraints](docs/TROUBLESHOOTING.md#gotcha-1)**: GitHub REST API issues vs PR filtering, PAT scopes (`repo`, `delete_repo`), rate limits, and squash merge requirements.
 - **[Gotcha 11-20: Fork Sync & Container Mounts](docs/TROUBLESHOOTING.md#gotcha-11)**: Divergent fork handling (`HTTP 409`), `.env` parsing, and distroless container boundaries.
-- **[Gotcha 21-28: CI Hardening & Dependabot Alerts](docs/TROUBLESHOOTING.md#gotcha-21)**: Unmergeable PR diagnostics, 40-char SHA pinning, API backoff, and Dependabot strategy classification.
+- **[Gotcha 21-29: CI Hardening, Dependabot Alerts & 404 Repo Targets](docs/TROUBLESHOOTING.md#gotcha-21)**: Unmergeable PR diagnostics, 40-char SHA pinning, API backoff, Dependabot strategy classification, and `HTTP 404` repository targeting.
+
+For the complete catalog of operational constraints and workarounds, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ---
 
