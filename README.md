@@ -166,9 +166,9 @@ flowchart LR
     Choice -- "Yes (Minimal Scheduled Audit)" --> GHCR["Distroless GHCR Image: ./run.sh ghcr --all --dry-run"]
 ```
 
-`gh-helper-agent` provides a multi-stage [Dockerfile](Dockerfile) with two targets:
-- **`minimal` (default)**: Zero-CVE distroless **Chainguard Python** (`cgr.dev/chainguard/python:latest`) for lightweight CLI/API maintenance (`--all`, `--check-alerts`, `--sync-forks`).
-- **`serve`**: Hardened non-root Alpine Python runtime with `git` installed for in-container Web UI (`--serve`) and autonomous repository cloning/editing (`--resolve`, `--resolve-batch`, `--migrate-branch`) — no Redis sidecar required.
+`gh-helper-agent` provides a multi-stage [Dockerfile](Dockerfile) with two targets, automatically built and published to GHCR by [`.github/workflows/docker-build.yml`](.github/workflows/docker-build.yml) (SHA-pinned Node 24 actions, build-time unit test gate, and PR-safe `type=gha` Buildx caching):
+- **`minimal` (default — `:latest`, `:minimal`)**: Zero-CVE distroless **Chainguard Python** (`cgr.dev/chainguard/python:latest`) for lightweight CLI/API maintenance (`--all`, `--check-alerts`, `--sync-forks`).
+- **`serve` (`:serve`)**: Hardened non-root Alpine Python runtime with `git` installed for in-container Web UI (`--serve`) and autonomous repository cloning/editing (`--resolve`, `--resolve-batch`, `--migrate-branch`) — no Redis sidecar required.
 
 ```bash
 # Start the built-in Web UI container on http://127.0.0.1:8080
@@ -207,10 +207,10 @@ This repository integrates [`jsoehner/jsi-bom-actions`](https://github.com/jsoeh
 
 For the full decision log, see [`docs/adr/README.md`](docs/adr/README.md).
 
+- [ADR-0006: Automated Multi-Target GHCR Docker Build Workflow](docs/adr/0006-automated-multi-target-ghcr-docker-build-workflow.md)
 - [ADR-0005: Adopt `jsi-build-verify` Functional Verification & Enforce 100% CLI ↔ Web UI Parity](docs/adr/0005-adopt-jsi-build-verify-and-cli-ui-parity.md)
 - [ADR-0004: Consolidate `gh-issue-agent` into `gh-helper-agent` with Security Hardening and Hard Fork Guardrails](docs/adr/0004-consolidate-gh-issue-agent-and-security-hardening.md)
 - [ADR-0003: Adopt `jsi-depend-manager` Governance](docs/adr/0003-adopt-jsi-depend-manager-governance.md)
-- [ADR-0002: Enforce Default SSL Context for `HTTPSConnection`](docs/adr/0002-enforce-default-ssl-context-for-httpsconnection.md)
 
 ---
 

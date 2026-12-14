@@ -66,3 +66,11 @@ Configuration follows this precedence order (highest to lowest):
 - **OpenAI / OpenAI-compatible endpoints** (`--llm-provider openai`, requires `OPENAI_API_KEY` and optional `--llm-base-url`)
 
 Use `python3 github_helper_agent.py --list-models --llm-provider <provider>` to discover available models before running.
+
+---
+
+## 7. How are the GHCR Docker images built and published?
+
+The [`.github/workflows/docker-build.yml`](../.github/workflows/docker-build.yml) GitHub Actions workflow builds both multi-stage `Dockerfile` targets (`minimal` and `serve`) on `ubuntu-24.04` using SHA-pinned Node 24 actions and GitHub Actions Buildx caching (`type=gha`):
+- **On Pull Requests**: Builds and runs the full unit test suite inside the `builder` stage without logging in or pushing to GHCR.
+- **On `main` pushes, `v*.*.*` tags, and manual `workflow_dispatch`**: Publishes `ghcr.io/jsoehner/gh-helper-agent:latest` / `:minimal` (distroless Chainguard Python) and `:serve` (Alpine + `git` Web UI/resolution image).
