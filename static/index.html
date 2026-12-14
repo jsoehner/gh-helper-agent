@@ -288,6 +288,7 @@
                         <select id="llm-provider" onchange="onProviderChange()">
                             <option value="openai">OpenAI / Compatible</option>
                             <option value="gemini">Google Gemini</option>
+                            <option value="llama.cpp">llama.cpp (Local)</option>
                             <option value="ollama">Ollama</option>
                         </select>
                     </div>
@@ -395,6 +396,7 @@
     let runsCache = [];
     let serverConfig = {
         defaultOllamaUrl: "http://localhost:11434",
+        defaultLlamaCppUrl: "http://127.0.0.1:9931/v1",
         defaultGeminiUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
         defaultOpenAiUrl: "https://api.openai.com/v1",
         fallbackModel: "qwen3:14B",
@@ -433,8 +435,10 @@
                 const prov = serverConfig.defaultProvider || (serverConfig.hasGeminiApiKey && !serverConfig.hasApiKey ? "gemini" : "openai");
                 const baseUrl = prov === "gemini"
                     ? (serverConfig.defaultGeminiUrl || "https://generativelanguage.googleapis.com/v1beta/openai")
-                    : (prov === "ollama" ? serverConfig.defaultOllamaUrl : serverConfig.defaultOpenAiUrl);
-                const defModel = serverConfig.defaultModel || (prov === "gemini" ? "gemini-3-flash-preview" : (prov === "ollama" ? serverConfig.fallbackModel : "gpt-4o"));
+                    : (prov === "llama.cpp"
+                        ? (serverConfig.defaultLlamaCppUrl || "http://127.0.0.1:9931/v1")
+                        : (prov === "ollama" ? serverConfig.defaultOllamaUrl : serverConfig.defaultOpenAiUrl));
+                const defModel = serverConfig.defaultModel || (prov === "gemini" ? "gemini-3-flash-preview" : (prov === "llama.cpp" ? "" : (prov === "ollama" ? serverConfig.fallbackModel : "gpt-4o")));
                 ["primary", "planner", "worker"].forEach(role => {
                     roleConfigs[role].provider = prov;
                     roleConfigs[role].baseUrl = baseUrl;
@@ -689,7 +693,7 @@
         document.getElementById("llm-provider").value = cfg.provider;
         document.getElementById("llm-base-url").value = cfg.baseUrl;
         document.getElementById("llm-api-key").value = cfg.apiKey;
-        document.getElementById("api-key-group").style.display = cfg.provider === "ollama" ? "none" : "flex";
+        document.getElementById("api-key-group").style.display = (cfg.provider === "ollama" || cfg.provider === "llama.cpp") ? "none" : "flex";
         fetchModels(cfg.model);
     }
 
@@ -697,12 +701,14 @@
         const provider = document.getElementById("llm-provider").value;
         if (provider === "ollama") {
             document.getElementById("llm-base-url").value = serverConfig.defaultOllamaUrl;
+        } else if (provider === "llama.cpp") {
+            document.getElementById("llm-base-url").value = serverConfig.defaultLlamaCppUrl || "http://127.0.0.1:9931/v1";
         } else if (provider === "gemini") {
             document.getElementById("llm-base-url").value = serverConfig.defaultGeminiUrl || "https://generativelanguage.googleapis.com/v1beta/openai";
         } else {
             document.getElementById("llm-base-url").value = serverConfig.defaultOpenAiUrl;
         }
-        document.getElementById("api-key-group").style.display = provider === "ollama" ? "none" : "flex";
+        document.getElementById("api-key-group").style.display = (provider === "ollama" || provider === "llama.cpp") ? "none" : "flex";
         fetchModels();
     }
 

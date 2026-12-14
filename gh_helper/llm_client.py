@@ -19,6 +19,15 @@ DEFAULT_TIMEOUT_SECONDS = 2700  # 45 minutes (matches gh-issue-agent for local L
 DEFAULT_CLOUD_TIMEOUT_SECONDS = 120  # 2 minutes per turn for cloud APIs (Gemini/OpenAI)
 MAX_TOOL_ITERATIONS = 20
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+DEFAULT_LLAMACPP_BASE_URL = "http://127.0.0.1:9931/v1"
+
+
+def _normalize_provider(provider):
+    """Normalize provider aliases (e.g. llamacpp / llama-cpp -> llama.cpp)."""
+    norm = (provider or "openai").strip().lower()
+    if norm in ("llama.cpp", "llamacpp", "llama-cpp", "llama_cpp"):
+        return "llama.cpp"
+    return norm
 _READ_ONLY_TOOLS = {
     "read_file",
     "list_directory",
@@ -100,11 +109,13 @@ def _http_json_request(url, method="GET", payload=None, headers=None, timeout=DE
 
 
 def discover_models(provider, base_url, api_key=None):
-    """Discover available models from Ollama (/api/tags + /api/ps), Gemini, or OpenAI (/models)."""
-    provider_norm = (provider or "openai").strip().lower()
+    """Discover available models from Ollama (/api/tags + /api/ps), llama.cpp, Gemini, or OpenAI (/models)."""
+    provider_norm = _normalize_provider(provider)
     if not base_url:
         if provider_norm == "ollama":
-            base_url = "http://localhost:11434"
+            base_url = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+        elif provider_norm == "llama.cpp":
+            base_url = os.environ.get("LLAMACPP_URL", DEFAULT_LLAMACPP_BASE_URL)
         elif provider_norm == "gemini":
             base_url = DEFAULT_GEMINI_BASE_URL
         else:
@@ -149,6 +160,11 @@ def discover_models(provider, base_url, api_key=None):
                 or os.environ.get("GOOGLE_GEMINI_API_KEY")
                 or os.environ.get("LLM_API_KEY", "")
             ).strip().strip("'\"")
+        elif not effective_key and provider_norm == "llama.cpp":
+            effective_key = (
+                os.environ.get("LLAMACPP_API_KEY")
+                or os.environ.get("LLM_API_KEY", "")
+            ).strip().strip("'\"")
         elif not effective_key and provider_norm == "openai":
             effective_key = (
                 os.environ.get("LLM_API_KEY")
@@ -181,6 +197,10 @@ def discover_models(provider, base_url, api_key=None):
             return result
     except Exception:
         pass
+    if provider_norm == "llama.cpp":
+        return [
+            {"name": "local-model", "status": "Offline Fallback"},
+        ]
     if provider_norm == "gemini":
         return [
             {"name": "gemini-3-flash-preview", "status": "Offline Fallback"},
@@ -195,13 +215,15 @@ def discover_models(provider, base_url, api_key=None):
 
 
 class LLMClient:
-    """Unified chat-with-tools client for Ollama, Google Gemini, and OpenAI-compatible endpoints."""
+    """Unified chat-with-tools client for Ollama, llama.cpp, Google Gemini, and OpenAI-compatible endpoints."""
 
     def __init__(self, provider, base_url, model, api_key=None, timeout=None, max_tool_calls=MAX_TOOL_ITERATIONS):
-        self.provider = (provider or "openai").strip().lower()
+        self.provider = _normalize_provider(provider)
         if not base_url:
             if self.provider == "ollama":
-                base_url = "http://localhost:11434"
+                base_url = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+            elif self.provider == "llama.cpp":
+                base_url = os.environ.get("LLAMACPP_URL", DEFAULT_LLAMACPP_BASE_URL)
             elif self.provider == "gemini":
                 base_url = DEFAULT_GEMINI_BASE_URL
             else:
@@ -210,6 +232,12 @@ class LLMClient:
         if not model:
             if self.provider == "ollama":
                 model = "qwen3:14B"
+            elif self.provider == "llama.cpp":
+                discovered = discover_models("llama.cpp", self.base_url, api_key=api_key)
+                if discovered and discovered[0].get("status") != "Offline Fallback":
+                    model = discovered[0]["name"]
+                else:
+                    model = "local-model"
             elif self.provider == "gemini":
                 model = "gemini-3-flash-preview"
             else:
@@ -224,6 +252,11 @@ class LLMClient:
                     or os.environ.get("GOOGLE_GEMINI_API_KEY")
                     or os.environ.get("LLM_API_KEY", "")
                 ).strip().strip("'\"")
+            elif self.provider == "llama.cpp":
+                clean_key = (
+                    os.environ.get("LLAMACPP_API_KEY")
+                    or os.environ.get("LLM_API_KEY", "")
+                ).strip().strip("'\"")
             elif self.provider == "openai":
                 clean_key = (
                     os.environ.get("LLM_API_KEY")
@@ -232,7 +265,11 @@ class LLMClient:
                 ).strip().strip("'\"")
         self.api_key = clean_key
         if timeout is None:
-            self.timeout = DEFAULT_TIMEOUT_SECONDS if self.provider == "ollama" else DEFAULT_CLOUD_TIMEOUT_SECONDS
+            self.timeout = (
+                DEFAULT_TIMEOUT_SECONDS
+                if self.provider in ("ollama", "llama.cpp")
+                else DEFAULT_CLOUD_TIMEOUT_SECONDS
+            )
         else:
             self.timeout = timeout
         self.max_tool_calls = max_tool_calls

@@ -132,6 +132,8 @@ class IssueOrchestrator:
         prov = (provider or "openai").strip().lower()
         if prov == "ollama":
             return ""
+        if prov in ("llama.cpp", "llamacpp", "llama-cpp", "llama_cpp"):
+            return os.environ.get("LLAMACPP_API_KEY", "").strip().strip("'\"")
         if prov == "gemini":
             return (
                 os.environ.get("GEMINI_API_KEY")
@@ -149,7 +151,12 @@ class IssueOrchestrator:
         cfg = dict(config or {})
         provider = (cfg.get("llmProvider") or os.environ.get("LLM_PROVIDER", "openai")).strip()
         prov_lower = provider.lower()
-        if prov_lower == "ollama":
+        if prov_lower in ("llama.cpp", "llamacpp", "llama-cpp", "llama_cpp"):
+            provider = "llama.cpp"
+            prov_lower = "llama.cpp"
+            default_url = os.environ.get("LLAMACPP_URL", "http://127.0.0.1:9931/v1")
+            default_model = os.environ.get("LLAMACPP_MODEL", "")
+        elif prov_lower == "ollama":
             default_url = os.environ.get("OLLAMA_URL", "http://localhost:11434")
             default_model = "qwen3:14B"
         elif prov_lower == "gemini":

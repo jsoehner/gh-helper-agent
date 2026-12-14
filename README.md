@@ -2,7 +2,7 @@
 
 [![Build & Functional Verification](https://img.shields.io/badge/Build%20Verification-VERIFIED%20(2026--12--12)-brightgreen)](docs/BUILD_VERIFICATION.md)
 
-> Last functionally verified on `2026-12-12` (**60/60 unit tests**, CLI smoke checks, and live Web UI/REST API probes) — see the [Build & Functional Verification Report](docs/BUILD_VERIFICATION.md).
+> Last functionally verified on `2026-12-14` (**61/61 unit tests**, CLI smoke checks, live `llama.cpp` SAST remediation, and Web UI/REST API probes) — see the [Build & Functional Verification Report](docs/BUILD_VERIFICATION.md).
 
 An automated, zero-pip-dependency maintenance, security remediation, and autonomous LLM issue/PR resolution agent for GitHub repositories.
 
@@ -17,7 +17,7 @@ An automated, zero-pip-dependency maintenance, security remediation, and autonom
 - **Autonomous LLM Issue & PR Resolution (Consolidated from `gh-issue-agent`)**:
   - **Multi-Agent Pipeline (`--resolve`)**: Least-privilege Researcher → Worker (`verify_build_and_tests` for Gradle, Maven, npm, Python, Go, Cargo) → Reviewer pipeline with Jaccard duplicate-issue detection and tool-call circuit breaker.
   - **Single-Agent Batch Evaluator (`--resolve-batch`)**: Sequentially evaluates all open issues & PRs oldest-first.
-  - **Ollama, Google Gemini & OpenAI-Compatible Support**: Pure stdlib `http.client` with 45-minute timeout, model discovery (`--list-models`), and unified or per-role model selection.
+  - **`llama.cpp`, Ollama, Google Gemini & OpenAI-Compatible Support**: Pure stdlib `http.client` with 45-minute local timeout (`llama.cpp`/`ollama`), 120s cloud timeout (`gemini`/`openai`), model discovery (`--list-models`), and unified or per-role model selection.
 - **Code Scanning Defect Understanding & Remediation (`--check-code-scanning`, `--resolve-code-scanning`)**: Fetches GitHub Code Scanning (Semgrep, CodeQL, Trivy, SpotBugs) alerts, maps CWE IDs to remediation playbooks, and supports autonomous Multi-Agent remediation (blocked on forks).
 - **Universal OSS Upgrade Analysis (`--check-oss-upgrades`)**: Classifies semver jumps (`PATCH`/`MINOR`/`MAJOR`/`PRERELEASE`), breaking-change risk, framework migration notes, and verification commands across Python, Node/TS, Maven, Gradle, Go, Rust, Docker, and GitHub Actions.
 - **Dependabot Alert Assessment & PR Automation (`--check-alerts`, `--scan-and-fix-all`)**: Classifies security advisories into 6 remediation strategies, auto-merges green Dependabot PRs (skipped on forks), deduplicates historical Semgrep issues, and cleans up stale repos (`--check-stale`).
@@ -39,7 +39,7 @@ An automated, zero-pip-dependency maintenance, security remediation, and autonom
    export GITHUB_TOKEN="ghp_your_github_token_here"
    export GITHUB_OWNER="jsoehner"
    # Optional for autonomous LLM resolution:
-   export GEMINI_API_KEY="AIza..."   # or OPENAI_API_KEY / OLLAMA_URL
+   export LLAMACPP_URL="http://127.0.0.1:9931/v1"  # or GEMINI_API_KEY / OPENAI_API_KEY / OLLAMA_URL
    ```
 
 3. **Run Locally (Recommended Default)**:
@@ -81,20 +81,33 @@ python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --check-oss-upgra
 ```
 
 ### 3. Autonomous LLM Issue, PR, & Code Scanning Resolution
+```mermaid
+flowchart LR
+    Target["Issue / PR / SAST Alert"] --> R["Researcher (Read-Only)"]
+    R --> W["Worker (Edit + Build/Test)"]
+    W --> V["Reviewer (Diff + PR/Merge)"]
+    R & W & V --> Router{"--llm-provider"}
+    Router -- "llama.cpp (Local)" --> LC["http://127.0.0.1:9931/v1 (45m timeout)"]
+    Router -- "ollama (Local)" --> OL["http://localhost:11434 (45m timeout)"]
+    Router -- "gemini (Cloud)" --> GM["Google Gemini API (120s timeout)"]
+    Router -- "openai (Cloud)" --> OA["OpenAI / Compatible (120s timeout)"]
+```
+
 ```bash
-# Discover available models from Ollama, Google Gemini, or OpenAI
+# Discover available models from llama.cpp, Ollama, Google Gemini, or OpenAI
+python3 github_helper_agent.py --list-models --llm-provider llama.cpp
 python3 github_helper_agent.py --list-models --llm-provider ollama
 python3 github_helper_agent.py --list-models --llm-provider gemini
 
 # Resolve a single issue via Multi-Agent Pipeline (Researcher -> Worker -> Reviewer)
 python3 github_helper_agent.py --resolve jsoehner/gh-helper-agent/issues/42 --llm-provider gemini --llm-model gemini-3-flash-preview
 
+# Autonomously remediate a Code Scanning SAST alert using local llama.cpp (auto-discovers loaded model)
+python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --resolve-code-scanning 7 --llm-provider llama.cpp
+
 # Resolve with local Ollama and per-role model overrides
 python3 github_helper_agent.py --resolve jsoehner/gh-helper-agent/issues/42 \
   --llm-provider ollama --planner-model qwen3.6:27b --worker-model gemma4:12b --reviewer-model qwen3:14B
-
-# Autonomously remediate a Code Scanning SAST alert (#7)
-python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --resolve-code-scanning 7 --llm-provider gemini --llm-model gemini-3-flash-preview
 
 # Sequentially evaluate & resolve all open issues/PRs in a repository (oldest first)
 python3 github_helper_agent.py --repo jsoehner/gh-helper-agent --resolve-batch --llm-provider openai --llm-model gpt-4o

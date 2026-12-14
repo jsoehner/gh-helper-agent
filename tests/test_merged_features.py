@@ -289,10 +289,15 @@ class TestLLMClient(unittest.TestCase):
     def test_tool_calling_cache_invalidation_loop_breaker_and_timeouts(self, mock_req):
         from gh_helper.llm_client import DEFAULT_CLOUD_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS
 
-        # Cloud providers default to 120s timeout; Ollama retains 45m local timeout
+        # Cloud providers default to 120s timeout; Ollama and llama.cpp retain 45m local timeout
         self.assertEqual(LLMClient("gemini", None, "gemini-3.8-flash", api_key="k").timeout, DEFAULT_CLOUD_TIMEOUT_SECONDS)
         self.assertEqual(LLMClient("openai", None, "gpt-4o", api_key="k").timeout, DEFAULT_CLOUD_TIMEOUT_SECONDS)
         self.assertEqual(LLMClient("ollama", None, "qwen3:14B").timeout, DEFAULT_TIMEOUT_SECONDS)
+        llamacpp_client = LLMClient("llamacpp", None, "qwen4-local")
+        self.assertEqual(llamacpp_client.provider, "llama.cpp")
+        self.assertEqual(llamacpp_client.base_url, "http://127.0.0.1:9931/v1")
+        self.assertEqual(llamacpp_client.timeout, DEFAULT_TIMEOUT_SECONDS)
+        llamacpp_client.validate_credentials()
 
         # Mutating tool invalidates read-only cache so subsequent get_git_diff runs fresh
         executed = []

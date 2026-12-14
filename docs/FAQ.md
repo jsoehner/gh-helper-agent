@@ -39,7 +39,7 @@ Note: When running `--check-alerts`, the agent queries `/issues` and `/pulls` fi
 
 Configuration follows this precedence order (highest to lowest):
 1. **CLI flags** (e.g., `--owner`, `--llm-provider`, `--llm-api-key`)
-2. **Existing shell environment variables** (`GITHUB_TOKEN`, `GITHUB_OWNER`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_URL`)
+2. **Existing shell environment variables** (`GITHUB_TOKEN`, `GITHUB_OWNER`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `LLAMACPP_URL`, `OLLAMA_URL`)
 3. **Local `.env` file** in the repository root (parsed automatically at startup without `python-dotenv`)
 4. **Built-in defaults**
 
@@ -61,6 +61,7 @@ Configuration follows this precedence order (highest to lowest):
 
 ## 6. Which LLM providers are supported for autonomous resolution (`--resolve`, `--resolve-batch`, `--resolve-code-scanning`)?
 
+- **Local `llama.cpp`** (`--llm-provider llama.cpp`, defaults to `http://127.0.0.1:9931/v1` via `LLAMACPP_URL`, auto-discovers the loaded model, uses the 45-minute local timeout, and requires no API key)
 - **Google Gemini** (`--llm-provider gemini`, defaults to `gemini-3-flash-preview`, requires `GEMINI_API_KEY` or `GOOGLE_API_KEY`)
 - **Local Ollama** (`--llm-provider ollama`, defaults to `http://127.0.0.1:11434`, supports per-role `--planner-model`, `--worker-model`, `--reviewer-model`)
 - **OpenAI / OpenAI-compatible endpoints** (`--llm-provider openai`, requires `OPENAI_API_KEY` and optional `--llm-base-url`)

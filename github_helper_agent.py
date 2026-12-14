@@ -1202,7 +1202,7 @@ def main():
     parser.add_argument("--base-branch", default="main", help="Base branch for --resolve (default: main)")
     parser.add_argument("--resolve-batch", action="store_true", help="Sequentially evaluate & resolve all open issues/PRs in --repo (oldest first)")
     parser.add_argument("--migrate-branch", action="store_true", help="Migrate --repo default branch from 'master' to 'main' (blocked on forks)")
-    parser.add_argument("--llm-provider", default=os.environ.get("LLM_PROVIDER", "openai"), help="LLM provider: openai, gemini, or ollama")
+    parser.add_argument("--llm-provider", default=os.environ.get("LLM_PROVIDER", "openai"), help="LLM provider: openai, gemini, ollama, or llama.cpp")
     parser.add_argument("--llm-base-url", default=None, help="LLM API base URL")
     parser.add_argument("--llm-api-key", default=None, help="LLM API key (or set GEMINI_API_KEY / GOOGLE_API_KEY / OPENAI_API_KEY / LLM_API_KEY)")
     parser.add_argument("--llm-model", default=None, help="Primary LLM model name")
