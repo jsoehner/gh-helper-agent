@@ -1,8 +1,8 @@
 # GitHub Helper Agent (`gh-helper-agent`)
 
-[![Build & Functional Verification](https://img.shields.io/badge/Build%20Verification-VERIFIED%20(2026--12--12)-brightgreen)](docs/BUILD_VERIFICATION.md)
+[![Build & Functional Verification](https://img.shields.io/badge/Build%20Verification-VERIFIED%20(2026--12--15)-brightgreen)](docs/BUILD_VERIFICATION.md)
 
-> Last functionally verified on `2026-12-14` (**61/61 unit tests**, CLI smoke checks, live `llama.cpp` SAST remediation, and Web UI/REST API probes) — see the [Build & Functional Verification Report](docs/BUILD_VERIFICATION.md).
+> Last functionally verified on `2026-12-15` (**61/61 unit tests**, CLI smoke checks, live `llama.cpp` SAST remediation, and Web UI/REST API probes) — see the [Build & Functional Verification Report](docs/BUILD_VERIFICATION.md).
 
 An automated, zero-pip-dependency maintenance, security remediation, and autonomous LLM issue/PR resolution agent for GitHub repositories.
 
@@ -36,7 +36,7 @@ An automated, zero-pip-dependency maintenance, security remediation, and autonom
 2. **Configure Environment Variables**:
    Export your GitHub Personal Access Token (`GITHUB_TOKEN`) and optional LLM key (`GEMINI_API_KEY` / `OPENAI_API_KEY`), or place them in a local `.env` file (automatically loaded by `github_helper_agent.py`):
    ```bash
-   export GITHUB_TOKEN="ghp_your_github_token_here"
+   export GITHUB_TOKEN (ghp_your_github_token_here)
    export GITHUB_OWNER="jsoehner"
    # Optional for autonomous LLM resolution:
    export LLAMACPP_URL="http://127.0.0.1:9931/v1"  # or GEMINI_API_KEY / OPENAI_API_KEY / OLLAMA_URL
