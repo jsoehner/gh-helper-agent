@@ -21,7 +21,7 @@ COPY README.md .
 RUN python -m unittest discover -s . -p "test_*.py"
 
 # Full runtime target with git for in-container autonomous resolution (--serve / --resolve / --migrate-branch)
-FROM python:3.12-alpine AS serve
+FROM python:3.15-alpine AS serve
 
 RUN apk add --no-cache git ca-certificates \
     && adduser -D -u 65532 nonroot \
